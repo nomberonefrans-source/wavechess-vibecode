@@ -866,8 +866,101 @@ impl Searcher {
         }
         let mut cs: Vec<Cand> = scored.into_iter().flatten().collect();
         cs.sort_by(|a, b| b.val.cmp(&a.val));
-        let best = cs.first()?;
-        Some(self.apply_pick(c, best, Self::concentration(&cs, tau)))
+        cs.first()?;
+        let certainty = Self::concentration(&cs, tau);
+        let pick = self.resonant_pick(&c.board, &cs, tau)?;
+        Some(self.apply_pick(c, &pick, certainty))
+    }
+
+    /// Своя фаза: кроме ведущего по градиенту проверяются до двух форсированных
+    /// импульсов (или почти равных ходов). Каждый оценивается мягкой мерой риска
+    /// по взятиям, превращениям и шахам соперника.
+    fn resonant_pick(&self, b: &Board, cs: &[Cand], tau: f32) -> Option<Cand> {
+        let width = (Ps::load().own_k as usize).clamp(1, 3);
+        let lead = &cs[0];
+        let mut picks = [0usize; 3];
+        let mut n = 1;
+        if !(lead.term && lead.val >= MATE_BOUND) {
+            for (i, c) in cs.iter().enumerate().skip(1) {
+                if n == width || c.val < lead.val - 250 {
+                    break;
+                }
+                let from = c.mv.from as usize;
+                let forced = c.val >= lead.val - 30
+                    || b.sq[c.mv.to as usize] != 0
+                    || c.mv.promo != 0
+                    || (b.sq[from].abs() >= KNIGHT && b.attacked(from, -b.side))
+                    || b.make(c.mv).in_check();
+                if forced {
+                    picks[n] = i;
+                    n += 1;
+                }
+            }
+        }
+        let mut chosen = (0, lead.val);
+        if n > 1 {
+            chosen.1 = i32::MIN;
+            for &i in &picks[..n] {
+                if self.stop_now() {
+                    return None;
+                }
+                let val = if cs[i].term || cs[i].val.abs() >= MATE_BOUND {
+                    cs[i].val
+                } else {
+                    self.probe(&b.make(cs[i].mv), cs[i].val, tau)
+                };
+                if val > chosen.1 {
+                    chosen = (i, val);
+                }
+            }
+        }
+        let c = &cs[chosen.0];
+        Some(Cand {
+            mv: c.mv,
+            val: chosen.1,
+            optimism: c.optimism,
+            term: c.term,
+        })
+    }
+
+    /// log-mean-exp по форсированным ответам; никогда не повышает оценку.
+    fn probe(&self, b: &Board, value: i32, tau: f32) -> i32 {
+        let mut pseudo = MoveList::new();
+        b.gen_pseudo(&mut pseudo, false);
+        let enemy_king = b.ksq[1 - b.side_idx()] as usize;
+        let checks = CheckMap::new(b, b.attacked(enemy_king, b.side));
+        let mut seen = [0i32; 9];
+        seen[0] = value;
+        let mut n = 1;
+        for &mv in &pseudo.m[..pseudo.n] {
+            if n == seen.len() {
+                break;
+            }
+            let contact = b.sq[mv.to as usize] != 0 || mv.flag == FLAG_EP || mv.promo != 0;
+            if !contact && !checks.possible(b, mv) {
+                continue;
+            }
+            let next = b.make(mv);
+            if next.attacked(next.ksq[b.side_idx()] as usize, -b.side)
+                || (!contact && !next.in_check())
+            {
+                continue;
+            }
+            let reply = self.settle(&next);
+            seen[n] = if reply == LOCAL_DRAW {
+                0
+            } else {
+                -reply.clamp(-20000, 20000)
+            };
+            n += 1;
+        }
+        let low = *seen[..n].iter().min().expect("own value");
+        let mean = seen[..n]
+            .iter()
+            .map(|&x| ((low - x) as f32 / tau).exp())
+            .sum::<f32>()
+            / n as f32;
+        ((low as f32 - tau * mean.ln()).round() as i32).min(value)
     }
 
     /// Первые ответы — ограниченная суперпозиция локальных волн. Амплитуды

@@ -1,3 +1,30 @@
+# WaveChess 5
+
+Ветка `wavechess-5`: резонанс волн, проверка форсированных импульсов на своей фазе,
+символьные гипотезы и предвычисленная геометрия. **Сила V5 пока не измерена**;
+цифры ниже по тексту относятся к версии 4.
+
+- `W:Resonance` (6; 0 выключает): две и более прямых волны на чужой фигуре или у короля.
+- `W:OwnK` (3; 1 возвращает выбор по градиенту): до двух форсированных кандидатов
+  проверяются по взятиям, превращениям и шахам соперника через log-mean-exp.
+  Это ограниченный взгляд на один ответ вперёд; при малой `ReplyTau` он близок к минимуму.
+- `HypothesesFile`, `LearnHypotheses` (по умолчанию выключено, в `UCI_AnalyseMode`
+  не пишет). `testing` проверяются в тени и на игру не влияют. Вердикт после 50 партий:
+  вес подбирается на одной половине партий, снижение ошибки проверяется на другой.
+  Меньшая ошибка прогноза ещё не означает прирост Elo.
+
+```sh
+cargo test --release
+cargo build --release --locked
+python tests/train_hypotheses.py --games 1000 --nodes 384
+python tests/duel.py --a target/release/wavechess --b path/to/wavechess-4 --nodes 1024 --output duel.json
+python tests/quick_elo.py --engine target/release/wavechess --reference path/to/wavechess-4 --nodes 1024 --output elo.json
+```
+
+Workflow `evolve_hypotheses` делает то же на GitHub Actions и коммитит `hypotheses.json`.
+
+---
+
 # WaveChess 4
 
 Экспериментальный движок на Rust: геометрическое поле, перенос массы и прямые волновые траектории. Без minimax, negamax, alpha-beta, поиска покоя, нейросети и дебютной книги. Stockfish используется **только отдельным тестовым процессом**; движок не вызывает его и не заимствует его оценки.

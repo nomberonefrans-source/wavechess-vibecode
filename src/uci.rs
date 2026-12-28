@@ -25,6 +25,7 @@
 
 use crate::board::*;
 use crate::engine::*;
+use crate::hypothesis::{publish, Sample, Store};
 use crate::search::*;
 use crate::settings::*;
 use std::io::{self, BufRead, Write};
@@ -50,6 +51,7 @@ struct Settings {
     limit_strength: bool,
     elo: i32,
     analyse: bool,
+    learner: Learner,
 }
 
 impl Settings {
@@ -60,6 +62,72 @@ impl Settings {
             limit_strength: false,
             elo: ELO_DEFAULT,
             analyse: false,
+            learner: Learner {
+                path: "hypotheses.json".to_string(),
+                enabled: false,
+                trace: Vec::new(),
+                nodes: 0,
+                ms: 0,
+            },
+        }
+    }
+}
+
+/// Запись партии для `LearnHypotheses`; файл меняется только между партиями.
+struct Learner {
+    path: String,
+    enabled: bool,
+    trace: Vec<Sample>,
+    nodes: u64,
+    ms: u64,
+}
+
+impl Learner {
+    fn reload(&self) {
+        match Store::load(&self.path) {
+            Ok(store) => publish(&store),
+            Err(e) => {
+                publish(&Store::default());
+                out(&format!("info string {e}"));
+            }
+        }
+    }
+
+    fn record(&mut self, board: Board, score: i32, nodes: u64, ms: u64) {
+        if !self.enabled {
+            return;
+        }
+        let ply = 2 * board.fullmove as u32 + u32::from(board.side < 0);
+        if self.trace.last().is_some_and(|s| s.ply >= ply) {
+            self.flush();
+        }
+        self.nodes += nodes;
+        self.ms += ms;
+        self.trace.push(Sample {
+            ply,
+            board,
+            forecast: score * board.side as i32,
+            energy: crate::wave::evaluate(&board),
+        });
+    }
+
+    fn flush(&mut self) {
+        let trace = std::mem::take(&mut self.trace);
+        let (nodes, ms) = (std::mem::take(&mut self.nodes), std::mem::take(&mut self.ms));
+        if !self.enabled || trace.len() < 4 {
+            return;
+        }
+        let result = Store::load(&self.path).and_then(|mut store| {
+            store.nodes += nodes;
+            store.search_ms += ms;
+            store.observe_game(store.games, &trace);
+            store.judge();
+            store.save(&self.path)?;
+            publish(&store);
+            Ok(())
+        });
+        if let Err(e) = result {
+            out(&format!("info string {e}"));
         }
     }
 }
@@ -128,6 +196,8 @@ fn print_options() {
         ELO_DEFAULT, ELO_MIN, ELO_MAX
     ));
     out("option name UCI_AnalyseMode type check default false");
+    out("option name HypothesesFile type string default hypotheses.json");
+    out("option name LearnHypotheses type check default false");
     for (name, value) in crate::params::values() {
         out(&format!(
             "option name W:{} type string default {}",
@@ -198,6 +268,20 @@ fn apply_option(name: &str, value: &str, st: &mut Settings, eng: &mut Engine) {
         "uci_elo" => {
             if let Ok(v) = value.trim().parse::<i64>() {
                 st.elo = clamp_i64(v, ELO_MIN as i64, ELO_MAX as i64) as i32;
+            }
+        }
+        "hypothesesfile" => {
+            st.learner.flush();
+            st.learner.path = value.trim().to_string();
+            st.learner.reload();
+            eng.searcher.clear();
+        }
+        "learnhypotheses" => {
+            if let Some(b) = parse_bool(value) {
+                if !b {
+                    st.learner.flush();
+                }
+                st.learner.enabled = b;
             }
         }
         "uci_analysemode" => {
@@ -293,6 +377,7 @@ pub fn run() {
 
     let mut eng = Engine::new(stop.clone());
     let mut st = Settings::new();
+    st.learner.reload();
     let mut start_fen = String::new();
     let mut played: Vec<String> = Vec::new();
     let mut engine_side: i8 = 0;
@@ -308,7 +393,7 @@ pub fn run() {
         }
         match words[0] {
             "uci" => {
-                out("id name WaveChess 4 (wave mathematics)");
+                out("id name WaveChess 5 (wave mathematics)");
                 out("id author WaveChess");
                 print_options();
                 out("uciok");
@@ -317,6 +402,7 @@ pub fn run() {
                 out("readyok");
             }
             "ucinewgame" => {
+                st.learner.flush();
                 eng.new_game();
                 start_fen.clear();
                 played.clear();
@@ -539,7 +625,11 @@ pub fn run() {
                 if cancelled.load(Ordering::SeqCst) >= search_id {
                     stop.store(true, Ordering::SeqCst);
                 }
+                let observed = eng.board;
                 let res = eng.think(&limits, Report::Uci, !st.analyse);
+                if !st.analyse && !res.best.is_none() {
+                    st.learner.record(observed, res.score, res.nodes, res.elapsed_ms);
+                }
 
                 // По протоколу `go infinite` отвечает bestmove только после `stop`
                 if infinite {
@@ -585,4 +675,5 @@ pub fn run() {
             _ => {}
         }
     }
+    st.learner.flush();
 }

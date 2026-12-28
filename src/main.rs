@@ -7,7 +7,9 @@ mod checks;
 mod console;
 mod counters;
 mod engine;
+mod farm;
 mod geometry;
+mod hypothesis;
 mod notation;
 mod params;
 mod policy;
@@ -40,7 +42,7 @@ fn setup_console() {
 fn setup_console() {}
 
 fn print_usage() {
-    println!("WaveChess 4 — шахматный движок на волновой математике");
+    println!("WaveChess 5 — шахматный движок на волновой математике");
     println!();
     println!("Использование:");
     println!("  wavechess            игра в консоли (если запущен из терминала)");
@@ -59,6 +61,18 @@ fn main() {
         match first.as_str() {
             "uci" => {
                 uci::run();
+                return;
+            }
+            "farm" | "merge" => {
+                let result = if first == "farm" {
+                    farm::farm_cmd(&args[1..])
+                } else {
+                    farm::merge_cmd(&args[1..])
+                };
+                if let Err(e) = result {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
                 return;
             }
             "perft" => {

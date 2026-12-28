@@ -3,3 +3,8 @@
 __pycache__/
 *.pyc
 .venv/
+
+shards/
+*.checkpoint
+*.tmp
+__pycache__/

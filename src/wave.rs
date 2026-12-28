@@ -45,6 +45,8 @@ pub struct WaveField {
     /// Additional sliding pressure exposed when the opposing king vacates its square.
     king_shadow: [[f32; 64]; 2],
     pub raw_hits: [[u8; 64]; 2],
+    /// Фигуры, за которыми по лучу стоит более ценная цель.
+    pub shield: u64,
 }
 
 /// Король как бьющая фигура: брать защищённую фигуру он не может, поэтому масса «бесконечная».
@@ -168,6 +170,7 @@ impl WaveField {
             pin: [0; 64],
             king_shadow: [[0.0; 64]; 2],
             raw_hits: [[0; 64]; 2],
+            shield: 0,
         };
         find_pins(b, &mut w.pin);
         for s in 0..64usize {
@@ -198,13 +201,13 @@ impl WaveField {
                     }
                 }
             } else if t == KNIGHT || t == KING {
-                for &(df, dr) in leaper_steps(t) {
-                    let nf = f + df;
-                    let nr = r + dr;
-                    if !inside(nf, nr) {
+                let table = if t == KNIGHT { &JUMPS[s] } else { &RAYS[s] };
+                for path in table {
+                    // для короля берётся только первая клетка луча
+                    let Some(&first) = path.squares().first() else {
                         continue;
-                    }
-                    let to = sq_of(nf, nr);
+                    };
+                    let to = first as usize;
                     w.raw_hits[c][to] += 1;
                     if t == KNIGHT && pn != 0 {
                         continue; // связанный конь не излучает
@@ -221,51 +224,48 @@ impl WaveField {
                     ROOK => 2.5,
                     _ => 1.0,
                 };
-                for &(df, dr) in slider_rays(t) {
+                let dirs: &[usize] = match t {
+                    BISHOP => &[1, 3, 5, 7],
+                    ROOK => &[0, 2, 4, 6],
+                    _ => &[0, 1, 2, 3, 4, 5, 6, 7],
+                };
+                for &dir in dirs {
+                    let (df, dr) = KING_STEPS[dir];
                     let allowed = pn == 0 || line_id(df, dr) == pn;
-                    let mut nf = f + df;
-                    let mut nr = r + dr;
                     let mut atten = 1.0f32;
                     let mut direct = true;
-                    let mut d = 0usize;
-                    while inside(nf, nr) {
-                        let to = sq_of(nf, nr);
+                    let mut first_enemy: Option<usize> = None;
+                    let ray = RAYS[s][dir].squares();
+                    for (d, &sq) in ray.iter().enumerate() {
+                        let to = sq as usize;
                         let q = b.sq[to];
-                        let dd = if d > 7 { 7 } else { d };
                         if allowed {
                             if direct {
-                                w.amp[c][to] += a * DAMP[dd];
+                                w.amp[c][to] += a * DAMP[d];
+                                w.hits[c][to] += 1;
+                                if q.signum() != sg {
+                                    w.mobility[c] += mw;
+                                }
                             } else {
-                                w.latent[c][to] += a * atten * DAMP[dd];
+                                w.latent[c][to] += a * atten * DAMP[d];
                             }
                         }
                         if direct {
                             w.raw_hits[c][to] += 1;
                         }
-                        if allowed {
-                            if direct {
-                                w.hits[c][to] += 1;
-                                if q.signum() != sg {
-                                    w.mobility[c] += mw;
-                                }
-                            }
-                        }
                         if direct && q == -sg * KING {
-                            let (mut x, mut y, mut distance) = (nf + df, nr + dr, d + 1);
-                            while inside(x, y) {
-                                let shadow = sq_of(x, y);
-                                w.king_shadow[c][shadow] += a * DAMP[distance.min(7)];
+                            for (k, &behind) in ray.iter().enumerate().skip(d + 1) {
+                                let shadow = behind as usize;
+                                w.king_shadow[c][shadow] += a * DAMP[k.min(7)];
                                 if b.sq[shadow] != 0 {
                                     break;
                                 }
-                                x += df;
-                                y += dr;
-                                distance += 1;
                             }
                         }
                         if q != 0 {
                             direct = false;
                             if q.signum() == sg {
+                                first_enemy = None;
                                 let qt = q.abs();
                                 if qt == BISHOP || qt == ROOK || qt == QUEEN {
                                     atten *= ps.xray_own;
@@ -273,12 +273,22 @@ impl WaveField {
                                     break;
                                 }
                             } else {
+                                // фигура, прикрывающая более ценную
+                                if let Some(front) = first_enemy {
+                                    let behind = (q.abs() - 1) as usize;
+                                    let ahead = (b.sq[front].abs() - 1) as usize;
+                                    if allowed && (q.abs() == KING || MASS[behind] > MASS[ahead]) {
+                                        w.shield |= 1u64 << front;
+                                    }
+                                }
+                                first_enemy = if atten == 1.0 || first_enemy.is_none() {
+                                    Some(to)
+                                } else {
+                                    None
+                                };
                                 atten *= ps.xray_enemy;
                             }
                         }
-                        nf += df;
-                        nr += dr;
-                        d += 1;
                     }
                 }
             }
@@ -326,44 +336,38 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
     let r = rank_of(to);
     let mut sources = [0u8; 32];
     let mut count = 0usize;
-    let mut add = |nf: i8, nr: i8, kind: i8| {
-        if inside(nf, nr) {
-            let from = sq_of(nf, nr);
-            if b.sq[from] == side * kind {
-                sources[count] = from as u8;
-                count += 1;
+    for df in [-1, 1] {
+        let (nf, nr) = (f + df, r - side);
+        if inside(nf, nr) && b.sq[sq_of(nf, nr)] == side * PAWN {
+            sources[count] = sq_of(nf, nr) as u8;
+            count += 1;
+        }
+    }
+    for (table, kind) in [(&JUMPS[to], KNIGHT), (&RAYS[to], KING)] {
+        for path in table {
+            if let Some(&from) = path.squares().first() {
+                if b.sq[from as usize] == side * kind {
+                    sources[count] = from;
+                    count += 1;
+                }
             }
         }
-    };
-    for df in [-1, 1] {
-        add(f + df, r - side, PAWN);
     }
-    for &(df, dr) in KNIGHT_JUMPS.iter() {
-        add(f + df, r + dr, KNIGHT);
-    }
-    for &(df, dr) in KING_STEPS.iter() {
-        add(f + df, r + dr, KING);
-    }
-    for &(df, dr) in KING_STEPS.iter() {
-        let mut nf = f + df;
-        let mut nr = r + dr;
-        while inside(nf, nr) {
-            let from = sq_of(nf, nr);
-            let p = b.sq[from];
+    for (dir, path) in RAYS[to].iter().enumerate() {
+        let diagonal = dir & 1 == 1;
+        for &from in path.squares() {
+            let p = b.sq[from as usize];
             if p != 0 {
-                let diagonal = df != 0 && dr != 0;
                 if p.signum() == side
                     && (p.abs() == QUEEN
                         || (diagonal && p.abs() == BISHOP)
                         || (!diagonal && p.abs() == ROOK))
                 {
-                    sources[count] = from as u8;
+                    sources[count] = from;
                     count += 1;
                 }
                 break;
             }
-            nf += df;
-            nr += dr;
         }
     }
     let own = if side > 0 { 0 } else { 1 };
@@ -517,18 +521,42 @@ pub struct Energy {
     pub structure: f32,
     pub mobility: f32,
     pub spectral: f32,
+    pub resonance: f32,
+    pub hypothesis: f32,
     pub total: f32,
 }
 
 #[inline(always)]
 fn cheb(a: usize, b: usize) -> i32 {
-    let df = (file_of(a) - file_of(b)).abs() as i32;
-    let dr = (rank_of(a) - rank_of(b)).abs() as i32;
-    if df > dr {
-        df
-    } else {
-        dr
+    DIST[a][b] as i32
+}
+
+/// Нелинейная интерференция: две и более прямых волны сходятся на чужой фигуре
+/// или у чужого короля. Защита гасит резонанс, связка удваивает.
+fn resonance(b: &Board, w: &WaveField) -> f32 {
+    let mut total = 0.0;
+    for s in 0..64usize {
+        let p = b.sq[s];
+        for c in 0..2usize {
+            let n = w.hits[c][s];
+            if n < 2 {
+                continue;
+            }
+            let sign = if c == 0 { 1.0 } else { -1.0 };
+            let enemy_king = b.ksq[1 - c] as usize;
+            let target = if p != 0 && p.abs() != KING && (p > 0) != (c == 0) {
+                let bound = w.pin[s] != 0 || w.shield & (1u64 << s) != 0;
+                (MASS[(p.abs() - 1) as usize] / 100.0).sqrt() * if bound { 2.0 } else { 1.0 }
+            } else if p == 0 && DIST[s][enemy_king] == 1 {
+                0.5
+            } else {
+                continue;
+            };
+            let waves = (n - 1).min(3) as f32;
+            total += sign * waves * target / (1.0 + w.hits[1 - c][s] as f32);
+        }
     }
+    total
 }
 
 /// Область короля: сколько клеток он может достичь по полю, не входя под удар волн соперника
@@ -730,7 +758,19 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
     if ps.spectral > 0.0 {
         e.spectral = ps.spectral * crate::spectral::support(direct_control, &w.charge);
     }
-    e.total = e.mass + e.control + e.king + e.placement + e.structure + e.mobility + e.spectral;
+    if ps.resonance > 0.0 {
+        e.resonance = ps.resonance * resonance(b, &w);
+    }
+    e.hypothesis = crate::hypothesis::energy(b, &w);
+    e.total = e.mass
+        + e.control
+        + e.king
+        + e.placement
+        + e.structure
+        + e.mobility
+        + e.spectral
+        + e.resonance
+        + e.hypothesis;
     (w, e)
 }
 
@@ -771,7 +811,7 @@ pub fn verdict(cp: i32) -> String {
 impl Energy {
     pub fn describe(&self) -> String {
         format!(
-            "  масса (материал)          {:+7.2}\n  контроль пространства     {:+7.2}\n  давление у королей        {:+7.2}\n  фигуры в рельефе доски    {:+7.2}\n  поток к превращению       {:+7.2}\n  охват (подвижность волн)  {:+7.2}\n  поддержка поля (FWHT)    {:+7.2}\n  ---------------------------------\n  суммарная энергия поля    {:+7.2}",
+            "  масса (материал)          {:+7.2}\n  контроль пространства     {:+7.2}\n  давление у королей        {:+7.2}\n  фигуры в рельефе доски    {:+7.2}\n  поток к превращению       {:+7.2}\n  охват (подвижность волн)  {:+7.2}\n  поддержка поля (FWHT)    {:+7.2}\n  резонанс волн             {:+7.2}\n  доказанные гипотезы       {:+7.2}\n  ---------------------------------\n  суммарная энергия поля    {:+7.2}",
             self.mass / 100.0,
             self.control / 100.0,
             self.king / 100.0,
@@ -779,6 +819,8 @@ impl Energy {
             self.structure / 100.0,
             self.mobility / 100.0,
             self.spectral / 100.0,
+            self.resonance / 100.0,
+            self.hypothesis / 100.0,
             self.total / 100.0
         )
     }
@@ -816,6 +858,52 @@ pub fn wave_map(w: &WaveField) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precomputed_geometry_reproduces_v4_energy() {
+        let mut ps = Ps::load();
+        ps.resonance = 0.0;
+        for (fen, expected) in [
+            ("rnbqkbnr/pppppppp/8/8/8/3P4/PPP1PPPP/RNBQKBNR b KQkq - 0 1", 48),
+            ("rnb2bnr/pp1kp1p1/5p1p/2Pp2N1/1P4P1/3P1P2/P3P2P/RNBQKB1R b KQ - 0 9", 1163),
+            ("rnbN1b1r/1pk1n1p1/p4p1p/2Pp4/1P2PPPP/8/P2NP3/R1BQKB1R b KQ - 0 17", 1228),
+            ("r1b2br1/1pk3p1/4N1np/pPPp4/2n2pPP/4P3/PBQN4/R3KB1R b KQ - 2 25", 1026),
+            ("rkb2Nr1/1p4p1/1P5p/p1P5/2np2P1/1Q6/PB1NpKn1/2R4R b - - 1 33", 480),
+            ("1rk2NQ1/1p6/1P2b2p/p1P3p1/P2p4/8/2R1K1n1/2B1n3 b - - 1 41", 298),
+            ("1r3Q2/1p1k3N/1P5p/p1P3p1/P2p3n/8/bR6/4BK2 b - - 2 49", 729),
+            ("8/1p1k1b1N/1P5B/p1P2r2/P5pR/8/1Q1p4/6K1 b - - 3 57", 710),
+            ("8/1p2k2N/1P6/pPP5/6pR/2QbB3/5K2/8 b - - 8 65", 1871),
+            ("3k4/1p6/1P6/1PP5/p7/4B1Q1/6K1/7r b - - 1 73", 814),
+            ("5Q2/1p6/1P6/1kP5/8/p5K1/3B4/8 b - - 1 81", 1712),
+            ("8/8/1P6/2P5/1B6/1k3QK1/8/n7 b - - 6 89", 1972),
+            ("4Q3/8/1P6/2P5/1B3K2/8/3n4/1k6 b - - 22 97", 2094),
+            ("1B6/5n2/8/2P5/1B3K2/8/1k6/8 b - - 0 105", 671),
+            ("1B6/8/2n5/7K/4k3/B7/8/8 b - - 3 113", 385),
+            ("8/5n2/5B2/7K/8/B7/3k4/8 b - - 19 121", 430),
+            ("8/8/k6K/B7/8/8/8/2B5 b - - 6 129", 897),
+            ("8/8/3B3K/1k6/8/8/8/8 b - - 15 137", 431),
+            ("3K4/8/8/8/k7/6B1/8/8 b - - 31 145", 424),
+            ("8/8/K7/8/8/2k5/5B2/8 b - - 47 153", 408),
+            ("8/8/1K6/8/8/B7/8/4k3 b - - 63 161", 414),
+            ("K7/8/8/8/3B4/8/6k1/8 b - - 79 169", 447),
+            ("r1bqkbnr/pppppppp/8/2n5/1P5P/8/P1PPPPP1/RNBQKBNR w KQkq - 1 3", -12),
+            ("r1bqk1nr/3pp1bp/ppp3P1/5p1P/1P4P1/3PPN2/P2P4/RNBQKB1R w KQkq - 2 11", 489),
+            ("r1b1kbnr/4p2p/1ppp2q1/p4P1P/PP6/1Q1PPN2/1B1P2B1/RN1R2K1 w kq - 0 19", 507),
+        ] {
+            let (_, e) = analyze_with(&Board::from_fen(fen).unwrap(), &ps);
+            assert_eq!(e.total.round() as i32, expected, "{fen}");
+        }
+    }
+
+    #[test]
+    fn resonance_needs_two_waves_and_is_colour_symmetric() {
+        let one = Board::from_fen("7k/8/8/3n4/8/8/8/3R2K1 w - - 0 1").unwrap();
+        let two = Board::from_fen("7k/8/8/3n4/8/5B2/8/3R2K1 w - - 0 1").unwrap();
+        assert_eq!(analyze(&one).1.resonance, 0.0);
+        let r = analyze(&two).1.resonance;
+        assert!(r > 0.0);
+        assert!((r + analyze(&two.mirrored()).1.resonance).abs() < 1e-4);
+    }
 
     #[test]
     fn blockers_separate_latent_pressure_from_actual_support() {

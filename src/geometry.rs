@@ -147,3 +147,71 @@ const fn build_keys() -> [u64; 800] {
 /// 0..768 — фигуры (12 видов * 64 клетки), 768 — очередь хода,
 /// 769..785 — права рокировки, 785..793 — вертикаль взятия на проходе.
 pub static KEYS: [u64; 800] = build_keys();
+
+/// Клетки луча или прыжков из клетки, вычисленные при компиляции.
+#[derive(Clone, Copy)]
+pub struct Path {
+    len: u8,
+    sq: [u8; 8],
+}
+
+impl Path {
+    #[inline(always)]
+    pub fn squares(&self) -> &[u8] {
+        &self.sq[..self.len as usize]
+    }
+}
+
+const fn paths(steps: [(i8, i8); 8], repeat: bool) -> [[Path; 8]; 64] {
+    let mut t = [[Path { len: 0, sq: [0; 8] }; 8]; 64];
+    let mut s = 0;
+    while s < 64 {
+        let mut d = 0;
+        while d < 8 {
+            let mut f = (s & 7) as i8 + steps[d].0;
+            let mut r = (s >> 3) as i8 + steps[d].1;
+            while f >= 0 && f < 8 && r >= 0 && r < 8 {
+                let n = t[s][d].len as usize;
+                t[s][d].sq[n] = (r * 8 + f) as u8;
+                t[s][d].len += 1;
+                if !repeat {
+                    break;
+                }
+                f += steps[d].0;
+                r += steps[d].1;
+            }
+            d += 1;
+        }
+        s += 1;
+    }
+    t
+}
+
+const fn distances() -> [[u8; 64]; 64] {
+    let mut t = [[0u8; 64]; 64];
+    let mut a = 0;
+    while a < 64 {
+        let mut b = 0;
+        while b < 64 {
+            let f = ((a & 7) as i8 - (b & 7) as i8).unsigned_abs();
+            let r = ((a >> 3) as i8 - (b >> 3) as i8).unsigned_abs();
+            t[a][b] = if f > r { f } else { r };
+            b += 1;
+        }
+        a += 1;
+    }
+    t
+}
+
+/// Расстояние Чебышёва.
+pub static DIST: [[u8; 64]; 64] = distances();
+/// Лучи в порядке `KING_STEPS`.
+pub static RAYS: [[Path; 8]; 64] = paths(
+    [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)],
+    true,
+);
+/// Прыжки коня: по одной клетке на направление.
+pub static JUMPS: [[Path; 8]; 64] = paths(
+    [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)],
+    false,
+);

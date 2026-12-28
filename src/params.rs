@@ -49,6 +49,8 @@ params! {
     xray_enemy: "XrayEnemy"=> 0.35,  // сквозной удар / связка
     k_flight:   "Flight"   => 30.0,  // «окно побега» короля
     k_pin:      "Pin"      => 12.0,  // связанная фигура
+    resonance:  "Resonance"=> 6.0,   // схождение волн; 0 — выключено
+    own_k:      "OwnK"     => 3.0,   // кандидатов на своей фазе; 1 — только градиент
     k_edge:     "Edge"     => 16.0,  // загнать короля на край (эндшпиль)
     k_kprox:    "KProx"    => 8.0,   // подтянуть своего короля (эндшпиль)
     k_box:      "Box"      => 7.0,   // сократить свободные клетки короля соперника (эндшпиль)
@@ -71,6 +73,11 @@ params! {
     spectral:      "Spectral"     => 16.0, // bounded auxiliary FWHT support; 0 disables it
 }
 
+/// Сбросить кэшированные оценки (изменился набор формул).
+pub fn bump() {
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
 /// Диапазоны защищают вычисления от NaN, бесконечностей и огромных амплитуд.
 fn valid_value(name: &str, v: f32) -> bool {
     if !v.is_finite() || v < 0.0 {
@@ -78,6 +85,8 @@ fn valid_value(name: &str, v: f32) -> bool {
     }
     match name {
         "ReplyK" => (1.0..=8.0).contains(&v) && v.fract() == 0.0,
+        "OwnK" => (1.0..=3.0).contains(&v) && v.fract() == 0.0,
+        "Resonance" => v <= 50.0,
         "Particles" => (1.0..=64.0).contains(&v) && v.fract() == 0.0,
         "ReplyTau" => (1.0..=1000.0).contains(&v),
         "XrayOwn" | "XrayEnemy" | "Counter1" | "Counter2" => v <= 1.0,

@@ -113,13 +113,15 @@ def start_engine(stack, path, extra):
                     'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'options': options}
 
 
-def play_game(candidate, opponent, board, white, milliseconds, max_plies, game_id):
+def play_game(candidate, opponent, board, white, milliseconds, max_plies, game_id, nodes_limit=None):
     sides = {chess.WHITE: 'candidate' if white else 'opponent',
              chess.BLACK: 'opponent' if white else 'candidate'}
     engines = {'candidate': candidate, 'opponent': opponent}
     wall = defaultdict(list)
     depths = defaultdict(list)
     nodes = defaultdict(int)
+    limit = (chess.engine.Limit(nodes=nodes_limit) if nodes_limit
+             else chess.engine.Limit(time=milliseconds / 1000))
     error = None
     for _ in range(max_plies):
         if board.is_game_over(claim_draw=True):
@@ -127,7 +129,7 @@ def play_game(candidate, opponent, board, white, milliseconds, max_plies, game_i
         label = sides[board.turn]
         start = time.perf_counter()
         try:
-            result = engines[label].play(board, chess.engine.Limit(time=milliseconds / 1000),
+            result = engines[label].play(board, limit,
                                          game=game_id, info=chess.engine.INFO_BASIC)
             wall[label].append((time.perf_counter() - start) * 1000)
             if result.move not in board.legal_moves:
@@ -161,12 +163,13 @@ def main():
     parser.add_argument('--pairs', type=int, default=8, help='Colour pairs per level (maximum 16 distinct openings)')
     parser.add_argument('--opening-offset', type=int, default=0)
     parser.add_argument('--movetime-ms', type=int, default=60)
+    parser.add_argument('--nodes', type=int, help='Hard node limit for both sides; replaces movetime')
     parser.add_argument('--max-plies', type=int, default=400)
     parser.add_argument('--engine-options', default='{}')
     parser.add_argument('--opponent-options', default='{}')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
-    if not 1 <= args.pairs <= len(HOLDOUT) or args.movetime_ms < 1 or args.max_plies < 1:
+    if not 1 <= args.pairs <= len(HOLDOUT) or args.movetime_ms < 1 or (args.nodes is not None and args.nodes < 1) or args.max_plies < 1:
         parser.error('pairs must be 1..16; time and max-plies must be positive')
     if args.output.suffix.lower() != '.json':
         parser.error('--output must end in .json; PGN uses a separate .pgn file')
@@ -182,7 +185,7 @@ def main():
     data = {
         'format': 1, 'mode': 'nominal_stockfish_elo' if args.stockfish else 'relative_elo',
         'platform': platform.platform(), 'python_chess': chess.__version__,
-        'movetime_ms': args.movetime_ms, 'max_plies': args.max_plies,
+        'movetime_ms': None if args.nodes else args.movetime_ms, 'nodes_limit': args.nodes, 'max_plies': args.max_plies,
         'draw_claims': True, 'adjudication': False, 'sequential': True,
         'levels': levels, 'pairs_per_level': args.pairs, 'games': [],
     }
@@ -209,7 +212,7 @@ def main():
                     for move in HOLDOUT[opening]:
                         board.push_uci(move)
                     initial_fen = board.fen()
-                    row = play_game(candidate, opponent, board, white, args.movetime_ms, args.max_plies, object())
+                    row = play_game(candidate, opponent, board, white, args.movetime_ms, args.max_plies, object(), args.nodes)
                     row.update({'game': len(data['games']) + 1, 'opening': opening,
                                 'anchor': level, 'candidate_white': white, 'initial_fen': initial_fen,
                                 'opponent_strength': {'UCI_LimitStrength': True, 'UCI_Elo': level} if args.stockfish else {}})

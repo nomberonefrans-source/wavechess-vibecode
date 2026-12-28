@@ -130,7 +130,13 @@ pub(crate) fn transitions(b: &Board, game: &[u64], chain: &[u64]) -> Vec<Transit
         }
         let check = checks.possible(b, mv) && after.in_check();
         let preference = preference(b, &field, mv, check);
+        // Уход старшей фигуры из-под удара тоже форсированный импульс.
+        let escape = b.sq[from].abs() >= KNIGHT
+            && b.sq[from].abs() != KING
+            && field.amp[1 - own][from] > 0.0
+            && field.amp[1 - own][mv.to as usize] == 0.0;
         let protected = check
+            || escape
             || mv.promo != 0
             || mv.flag == FLAG_EP
             || b.sq[mv.to as usize] != 0
