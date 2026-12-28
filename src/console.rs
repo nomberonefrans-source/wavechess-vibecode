@@ -219,6 +219,7 @@ fn pause_on_exit() {}
 pub fn run() {
     let stop = Arc::new(AtomicBool::new(false));
     let mut eng = Engine::new(stop);
+    crate::uci::apply_tuned(&mut eng);
     let mut st = Settings {
         think_ms: 3000,
         depth: crate::search::DEFAULT_DEPTH,

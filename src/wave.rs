@@ -522,7 +522,6 @@ pub struct Energy {
     pub mobility: f32,
     pub spectral: f32,
     pub resonance: f32,
-    pub hypothesis: f32,
     pub total: f32,
 }
 
@@ -770,7 +769,6 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
     if ps.resonance > 0.0 {
         e.resonance = ps.resonance * resonance(b, &w);
     }
-    e.hypothesis = crate::hypothesis::energy(b, &w);
     e.total = e.mass
         + e.control
         + e.king
@@ -778,8 +776,7 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         + e.structure
         + e.mobility
         + e.spectral
-        + e.resonance
-        + e.hypothesis;
+        + e.resonance;
     (w, e)
 }
 
@@ -820,7 +817,7 @@ pub fn verdict(cp: i32) -> String {
 impl Energy {
     pub fn describe(&self) -> String {
         format!(
-            "  масса (материал)          {:+7.2}\n  контроль пространства     {:+7.2}\n  давление у королей        {:+7.2}\n  фигуры в рельефе доски    {:+7.2}\n  поток к превращению       {:+7.2}\n  охват (подвижность волн)  {:+7.2}\n  поддержка поля (FWHT)    {:+7.2}\n  резонанс волн             {:+7.2}\n  доказанные гипотезы       {:+7.2}\n  ---------------------------------\n  суммарная энергия поля    {:+7.2}",
+            "  масса (материал)          {:+7.2}\n  контроль пространства     {:+7.2}\n  давление у королей        {:+7.2}\n  фигуры в рельефе доски    {:+7.2}\n  поток к превращению       {:+7.2}\n  охват (подвижность волн)  {:+7.2}\n  поддержка поля (FWHT)    {:+7.2}\n  резонанс волн             {:+7.2}\n  ---------------------------------\n  суммарная энергия поля    {:+7.2}",
             self.mass / 100.0,
             self.control / 100.0,
             self.king / 100.0,
@@ -829,7 +826,6 @@ impl Energy {
             self.mobility / 100.0,
             self.spectral / 100.0,
             self.resonance / 100.0,
-            self.hypothesis / 100.0,
             self.total / 100.0
         )
     }

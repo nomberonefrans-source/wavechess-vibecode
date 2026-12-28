@@ -1,5 +1,5 @@
 //! WaveChess — шахматный движок на волновой математике.
-//! Без битбордов, без обучения: поле волн, правила из геометрии, поиск цепочек ходов.
+//! Без битбордов, поле волн, правила из геометрии, поиск цепочек ходов.
 
 mod board;
 mod cache;
@@ -7,9 +7,7 @@ mod checks;
 mod console;
 mod counters;
 mod engine;
-mod farm;
 mod geometry;
-mod hypothesis;
 mod notation;
 mod params;
 mod policy;
@@ -61,18 +59,6 @@ fn main() {
         match first.as_str() {
             "uci" => {
                 uci::run();
-                return;
-            }
-            "farm" | "merge" => {
-                let result = if first == "farm" {
-                    farm::farm_cmd(&args[1..])
-                } else {
-                    farm::merge_cmd(&args[1..])
-                };
-                if let Err(e) = result {
-                    eprintln!("{e}");
-                    std::process::exit(1);
-                }
                 return;
             }
             "perft" => {

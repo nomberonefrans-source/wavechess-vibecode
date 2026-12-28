@@ -25,12 +25,14 @@ def opening(seed, plies=6):
             return board
 
 
-def open_engine(command, protocol):
+def open_engine(command, protocol, extra=()):
     start = chess.engine.SimpleEngine.popen_uci if protocol == 'uci' else chess.engine.SimpleEngine.popen_xboard
     engine = start(command.split(), timeout=30)
     wanted = {'Threads': 1, 'Hash': 16, 'Move Overhead': 0, 'Opening Variety': 0}
     engine.configure({k: v for k, v in wanted.items()
                       if k in engine.options and not engine.options[k].is_managed()})
+    # Explicit options fail loudly: a misspelt name must not silently test the default.
+    engine.configure(dict(item.split('=', 1) for item in extra))
     return engine
 
 
@@ -43,8 +45,8 @@ def play(job):
     error = None
     engines = []
     try:
-        engines.append(open_engine(a.a, 'uci'))
-        engines.append(open_engine(a.b, a.b_proto))
+        engines.append(open_engine(a.a, 'uci', a.a_opt))
+        engines.append(open_engine(a.b, a.b_proto, a.b_opt))
         while not board.is_game_over(claim_draw=True) and len(board.move_stack) < 300:
             index = 0 if board.turn == white else 1
             move = engines[index].play(board, (wave, other)[index], game=number).move
@@ -80,6 +82,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--a', required=True)
     p.add_argument('--b', required=True)
+    p.add_argument('--a-opt', action='append', default=[], help='Name=value')
+    p.add_argument('--b-opt', action='append', default=[], help='Name=value')
     p.add_argument('--b-proto', choices=('uci', 'xboard'), default='uci')
     p.add_argument('--b-depth', type=int, default=0)
     p.add_argument('--pairs', type=int, default=500)
@@ -94,7 +98,7 @@ def main():
     # A pair (same opening, both colours) is one independent observation.
     pairs = [(rows[i][1] + rows[i + 1][1]) / 2 for i in range(0, len(rows), 2)
              if rows[i][1] is not None and rows[i + 1][1] is not None]
-    result = {'errors': [r[2] for r in rows if r[2]][:10], 'pairs': len(pairs)}
+    result = {'a_options': a.a_opt, 'b_options': a.b_opt, 'errors': [r[2] for r in rows if r[2]][:10], 'pairs': len(pairs)}
     if len(pairs) > 1:
         mean = sum(pairs) / len(pairs)
         error = 1.96 * math.sqrt(sum((x - mean) ** 2 for x in pairs) / (len(pairs) - 1) / len(pairs))

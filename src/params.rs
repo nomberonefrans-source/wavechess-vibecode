@@ -2,8 +2,9 @@
 //!
 //! Все веса заданы вручную; их сила требует проверки на позициях и в матчах.
 //! Для экспериментов их можно менять на лету командой UCI
-//! `setoption name W:<имя> value <число>` (см. `uci.rs`). Никакого обучения нет: во время
-//! игры и между партиями ничего не меняется и нигде не сохраняется.
+//! `setoption name W:<имя> value <число>` (см. `uci.rs`). Во время игры ничего
+//! не меняется: веса подбирает `tests/tune.py` по результатам партий и записывает
+//! в `weights.txt`, который вшивается в программу при следующей сборке.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -73,9 +74,26 @@ params! {
     spectral:      "Spectral"     => 16.0, // bounded auxiliary FWHT support; 0 disables it
 }
 
-/// Сбросить кэшированные оценки (изменился набор формул).
-pub fn bump() {
-    REVISION.fetch_add(1, Ordering::Release);
+/// Строки `Имя = значение` из файла подбора; `#` начинает комментарий.
+fn entries(text: &str) -> impl Iterator<Item = (&str, f32)> {
+    text.lines().filter_map(|line| {
+        let (name, value) = line.split('#').next()?.split_once('=')?;
+        Some((name.trim(), value.trim().parse().ok()?))
+    })
+}
+
+/// Установить подобранные веса. `Chain Weight` — настройка движка, а не поля:
+/// она возвращается вызывающему.
+pub fn apply(text: &str) -> Option<i64> {
+    let mut chain = None;
+    for (name, value) in entries(text) {
+        if name == "Chain Weight" {
+            chain = Some(value.round() as i64);
+        } else {
+            set(name, value);
+        }
+    }
+    chain
 }
 
 /// Диапазоны защищают вычисления от NaN, бесконечностей и огромных амплитуд.
@@ -125,6 +143,19 @@ pub fn values() -> Vec<(&'static str, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Только проверка: установка изменила бы веса соседним тестам.
+    #[test]
+    fn tuned_weights_file_is_valid() {
+        for (name, value) in entries(include_str!("../weights.txt")) {
+            if name == "Chain Weight" {
+                assert!((0.0..=100.0).contains(&value));
+            } else {
+                let known = NAMES.iter().find(|n| n.eq_ignore_ascii_case(name));
+                assert!(valid_value(known.expect(name), value), "{name} = {value}");
+            }
+        }
+    }
 
     #[test]
     fn parameter_domains_reject_nonfinite_and_unbounded_values() {

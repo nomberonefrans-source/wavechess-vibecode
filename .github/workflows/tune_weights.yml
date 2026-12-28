@@ -1,21 +1,18 @@
-name: evolve_hypotheses
+name: tune_weights
 on:
   push:
     branches: [wavechess-5]
-    paths: ['src/**', 'Cargo.*', 'tests/**', '.github/workflows/evolve_hypotheses.yml']
+    paths: ['src/**', 'Cargo.*', 'tests/**', '.github/workflows/tune_weights.yml']
   workflow_dispatch:
     inputs:
-      games: {description: Self-play games, default: '3000'}
-      nodes: {description: Nodes per move, default: '384'}
-  schedule:
-    - cron: '17 1 * * *'
+      seconds: {description: Tuning time in seconds, default: '7200'}
 permissions:
   contents: write
 concurrency:
-  group: evolve-hypotheses
+  group: tune-weights
   cancel-in-progress: false
 jobs:
-  farm:
+  tune:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -27,23 +24,24 @@ jobs:
       - run: pip install -r tests/requirements.txt
       - run: cargo test --release --locked
       - run: cargo build --release --locked
-      - name: Farm hypotheses
+      - name: Tune weights and gate them
         shell: bash
-        run: >
-          python tests/train_hypotheses.py --games "${{ inputs.games || '3000' }}"
-          --nodes "${{ inputs.nodes || '384' }}" --time-budget 9000 | tee farm.log
-      - name: Commit hypotheses
+        run: |
+          set -o pipefail
+          python tests/tune.py --time-budget "${{ inputs.seconds || '7200' }}" | tee tune.log
+      - name: Commit weights
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add hypotheses.json
+          git add weights.txt tuning.json
           git diff --cached --quiet && exit 0
-          git commit -m "Фарм гипотез: $(tail -1 farm.log)"
+          git commit -m "Подбор весов: $(tail -1 tune.log)"
           git pull --rebase origin wavechess-5
           git push origin HEAD:wavechess-5
       # Everything below only measures; a failure must not lose the commit above.
-      - name: Build V4
+      - name: Build tuned V5 and V4
         run: |
+          cargo build --release --locked
           git worktree add ../v4 origin/wavechess-4-risk-field
           CARGO_TARGET_DIR="$PWD/../v4target" cargo build --release --locked --manifest-path ../v4/Cargo.toml
           cp ../v4target/release/wavechess ../wavechess-v4
@@ -52,15 +50,11 @@ jobs:
         run: python tests/duel.py --a target/release/wavechess --b ../wavechess-v4 --nodes 1024 --pairs 1000 --output results/v4-nodes.json
       - name: V5 vs V4, equal time
         run: python tests/duel.py --a target/release/wavechess --b ../wavechess-v4 --movetime-ms 60 --pairs 500 --output results/v4-time.json
-      - name: Sparring with light native engines
+      - name: Sparring with a light native engine
         continue-on-error: true
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq fairymax gnuchess
-          for v in target/release/wavechess ../wavechess-v4; do
-            n=$(basename "$v")-$([ "$v" = target/release/wavechess ] && echo new || echo old)
-            python tests/duel.py --a "$v" --b /usr/games/fairymax --b-proto xboard --b-depth 4 --pairs 100 --output "results/fairymax-$n.json" || true
-            python tests/duel.py --a "$v" --b "/usr/games/gnuchess --uci" --b-depth 3 --pairs 100 --output "results/gnuchess-$n.json" || true
-          done
+          sudo apt-get update -qq && sudo apt-get install -y -qq gnuchess
+          python tests/duel.py --a target/release/wavechess --b "/usr/games/gnuchess --uci" --b-depth 3 --pairs 100 --output results/gnuchess.json
       - name: Blunder audit (full-strength Stockfish 19 as judge)
         continue-on-error: true
         run: |
@@ -72,7 +66,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { echo '### Farm'; echo '```'; tail -3 farm.log; echo '```'
+          { echo '### Tuning'; echo '```'; tail -1 tune.log; echo '```'
             for f in results/*.json; do [ -f "$f" ] || continue; echo "### $f"; echo '```json'
               python -c "import json,sys;d=json.load(open(sys.argv[1]));print(json.dumps(d.get('summary',d),indent=1))" "$f"; echo '```'; done
           } >> "$GITHUB_STEP_SUMMARY"
@@ -82,5 +76,6 @@ jobs:
           name: measurements
           path: |
             results/
-            farm.log
+            tune.log
+            tuning.json
           if-no-files-found: ignore
