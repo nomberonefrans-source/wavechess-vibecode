@@ -274,7 +274,6 @@ fn apply_option(name: &str, value: &str, st: &mut Settings, eng: &mut Engine) {
             st.learner.flush();
             st.learner.path = value.trim().to_string();
             st.learner.reload();
-            eng.searcher.clear();
         }
         "learnhypotheses" => {
             if let Some(b) = parse_bool(value) {
@@ -292,9 +291,8 @@ fn apply_option(name: &str, value: &str, st: &mut Settings, eng: &mut Engine) {
         n if n.starts_with("w:") => {
             // подбор весов волновой модели (см. params.rs); кэш осевших позиций при этом устаревает
             if let Ok(v) = value.trim().parse::<f32>() {
-                if crate::params::set(&n[2..], v) {
-                    eng.searcher.clear();
-                }
+                // кэш сбросит расчёт, если значение действительно изменилось
+                crate::params::set(&n[2..], v);
             }
         }
         // неизвестные опции игнорируются молча

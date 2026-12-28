@@ -532,28 +532,37 @@ fn cheb(a: usize, b: usize) -> i32 {
 }
 
 /// Нелинейная интерференция: две и более прямых волны сходятся на чужой фигуре
-/// или у чужого короля. Защита гасит резонанс, связка удваивает.
+/// или у чужого короля. Защита гасит резонанс. На фигуре он масштабируется долей
+/// её массы, которую реально даёт размен: навал без выгоды ничего не получает.
+/// Связка уже учтена в `placement`, здесь удваивает только заслон.
 fn resonance(b: &Board, w: &WaveField) -> f32 {
     let mut total = 0.0;
-    for s in 0..64usize {
-        let p = b.sq[s];
-        for c in 0..2usize {
-            let n = w.hits[c][s];
-            if n < 2 {
+    for c in 0..2usize {
+        let sign = if c == 0 { 1.0 } else { -1.0 };
+        let waves = |s: usize| {
+            (w.hits[c][s] - 1).min(3) as f32 / (1.0 + w.hits[1 - c][s] as f32)
+        };
+        for s in 0..64usize {
+            let p = b.sq[s];
+            if p == 0 || p.abs() == KING || (p > 0) == (c == 0) || w.hits[c][s] < 2 {
                 continue;
             }
-            let sign = if c == 0 { 1.0 } else { -1.0 };
-            let enemy_king = b.ksq[1 - c] as usize;
-            let target = if p != 0 && p.abs() != KING && (p > 0) != (c == 0) {
-                let bound = w.pin[s] != 0 || w.shield & (1u64 << s) != 0;
-                (MASS[(p.abs() - 1) as usize] / 100.0).sqrt() * if bound { 2.0 } else { 1.0 }
-            } else if p == 0 && DIST[s][enemy_king] == 1 {
-                0.5
-            } else {
+            let mass = MASS[(p.abs() - 1) as usize];
+            let flux = (exchange(w, c, 1 - c, s, mass) / mass).min(1.0);
+            let bound = w.shield & (1u64 << s) != 0;
+            let target = (mass / 100.0).sqrt() * if bound { 2.0 } else { 1.0 };
+            total += sign * waves(s) * target * flux;
+        }
+        let king = b.ksq[1 - c] as usize;
+        let (kf, kr) = (file_of(king), rank_of(king));
+        for &(df, dr) in KING_STEPS.iter() {
+            if !inside(kf + df, kr + dr) {
                 continue;
-            };
-            let waves = (n - 1).min(3) as f32;
-            total += sign * waves * target / (1.0 + w.hits[1 - c][s] as f32);
+            }
+            let s = sq_of(kf + df, kr + dr);
+            if b.sq[s] == 0 && w.hits[c][s] >= 2 {
+                total += sign * waves(s) * 0.5;
+            }
         }
     }
     total
@@ -903,6 +912,14 @@ mod tests {
         let r = analyze(&two).1.resonance;
         assert!(r > 0.0);
         assert!((r + analyze(&two.mirrored()).1.resonance).abs() < 1e-4);
+    }
+
+    #[test]
+    fn piling_up_on_a_defended_piece_gives_no_resonance() {
+        // Две ладьи на коня, защищённого пешкой e6: размен проигрывает материал.
+        let b = Board::from_fen("7k/8/4p3/R2n4/8/8/8/3R2K1 w - - 0 1").unwrap();
+        assert_eq!(analyze(&b).1.resonance, 0.0);
+        assert_eq!(analyze(&b.mirrored()).1.resonance, 0.0);
     }
 
     #[test]

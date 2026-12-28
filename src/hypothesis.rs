@@ -5,23 +5,27 @@
 use crate::board::Board;
 use crate::geometry::{DIST, KING, PAWN};
 use crate::wave::{WaveField, MASS};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::RwLock;
 
 pub const STACK: usize = 16;
-pub const OPERANDS: [&str; 6] = [
+pub const OPERANDS: [&str; 9] = [
     "WDir",
     "WLat",
     "KingDist",
     "PawnFlux",
     "CenterPot",
     "Support",
+    "OwnMass",
+    "EnemyMass",
+    "Bound",
 ];
 const OPERATORS: [&str; 8] = [
     "Add", "Sub", "Mul", "Div", "Min", "Max", "Exp", "Saturate",
 ];
-const CONST: u8 = 6;
-const OP: u8 = 7; // первый код оператора
+const CONST: u8 = OPERANDS.len() as u8;
+const OP: u8 = CONST + 1; // первый код оператора
 
 /// Сантипешки на единицу «формула × вес».
 const SCALE: f64 = 100.0;
@@ -100,7 +104,7 @@ impl Program {
     }
 
     #[inline]
-    pub fn eval(&self, m: &[f64; 6]) -> f64 {
+    pub fn eval(&self, m: &[f64; 9]) -> f64 {
         let mut s = [0.0f64; STACK];
         let mut n = 0usize;
         // Программа проверена в `parse`, поэтому стек не выходит за границы.
@@ -186,22 +190,26 @@ impl Program {
     }
 }
 
-/// Метрики «горячих» клеток для обеих сторон: f(свои) − f(чужие).
-fn for_hot(b: &Board, w: &WaveField, mut f: impl FnMut(f64, &[f64; 6])) {
+/// Метрики занятых клеток и клеток под волнами для обеих сторон: f(свои) − f(чужие).
+/// Порога по амплитуде нет: удар одного ферзя (0.2) или ладьи (0.35) тоже виден.
+fn for_hot(b: &Board, w: &WaveField, mut f: impl FnMut(f64, &[f64; 9])) {
     let sat = |x: f32| (x / (x + 0.8)) as f64;
     for s in 0..64usize {
-        if w.amp[0][s] + w.amp[1][s] < 1.0 && w.latent[0][s] + w.latent[1][s] < 0.5 {
-            continue;
-        }
         let file = (s & 7) as f64 - 3.5;
         let rank = (s >> 3) as f64 - 3.5;
         let centre = 1.0 - (file.abs() + rank.abs()) / 7.0;
         for c in 0..2usize {
-            if w.amp[c][s] == 0.0 && w.latent[c][s] == 0.0 {
+            let p = b.sq[s];
+            if p == 0 && w.amp[c][s] == 0.0 && w.latent[c][s] == 0.0 {
                 continue;
             }
-            let p = b.sq[s];
             let own = p != 0 && (p > 0) == (c == 0);
+            let mass = if p != 0 && p.abs() != KING {
+                MASS[(p.abs() - 1) as usize] as f64 / 900.0
+            } else {
+                0.0
+            };
+            let bound = w.pin[s] != 0 || w.shield & (1u64 << s) != 0;
             let advance = if c == 0 { s >> 3 } else { 7 - (s >> 3) };
             let m = [
                 sat(w.amp[c][s]) - sat(w.amp[1 - c][s]),
@@ -218,6 +226,9 @@ fn for_hot(b: &Board, w: &WaveField, mut f: impl FnMut(f64, &[f64; 6])) {
                 } else {
                     0.0
                 },
+                if own { mass } else { 0.0 },
+                if own { 0.0 } else { mass },
+                if own && bound { 1.0 } else { 0.0 },
             ];
             f(if c == 0 { 1.0 } else { -1.0 }, &m);
         }
@@ -244,15 +255,35 @@ static ACTIVE: RwLock<Active> = RwLock::new(Active {
     n: 0,
     items: [(Program::EMPTY, 0.0); MAX_PROVEN],
 });
+/// Номер опубликованного набора: потоки перечитывают `ACTIVE` только при его смене.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static LOCAL: RefCell<(u64, Active)> = const {
+        RefCell::new((0, Active {
+            n: 0,
+            items: [(Program::EMPTY, 0.0); MAX_PROVEN],
+        }))
+    };
+}
 
 /// Опубликовать `proven`-формулы. Вызывается только между расчётами.
+/// Неизменившийся набор не сбрасывает кэш осевших позиций.
 pub fn publish(store: &Store) {
     let mut a = ACTIVE.write().expect("hypotheses");
-    a.n = store.proven.len().min(MAX_PROVEN);
-    for (slot, e) in a.items.iter_mut().zip(&store.proven) {
+    let mut next = Active {
+        n: store.proven.len().min(MAX_PROVEN),
+        items: [(Program::EMPTY, 0.0); MAX_PROVEN],
+    };
+    for (slot, e) in next.items.iter_mut().zip(&store.proven) {
         *slot = (e.program, e.weight as f32);
     }
+    if a.n == next.n && a.items == next.items {
+        return;
+    }
+    *a = next;
     ANY.store(a.n > 0, Ordering::Release);
+    GENERATION.fetch_add(1, Ordering::Release);
     crate::params::bump();
 }
 
@@ -261,7 +292,16 @@ pub fn energy(b: &Board, w: &WaveField) -> f32 {
     if !ANY.load(Ordering::Acquire) {
         return 0.0;
     }
-    let a = *ACTIVE.read().expect("hypotheses");
+    LOCAL.with(|local| {
+        let generation = GENERATION.load(Ordering::Acquire);
+        if local.borrow().0 != generation {
+            *local.borrow_mut() = (generation, *ACTIVE.read().expect("hypotheses"));
+        }
+        weighted(b, w, &local.borrow().1)
+    })
+}
+
+fn weighted(b: &Board, w: &WaveField, a: &Active) -> f32 {
     let mut sums = [0.0f64; MAX_PROVEN];
     for_hot(b, w, |sign, m| {
         for (sum, (p, _)) in sums.iter_mut().zip(&a.items[..a.n]) {
@@ -421,13 +461,13 @@ impl Store {
 
     /// Новая формула из двух доминирующих метрик позиции перелома.
     fn synthesize(&mut self, b: &Board, w: &WaveField) {
-        let mut signal = [0.0f64; 6];
+        let mut signal = [0.0f64; OPERANDS.len()];
         for_hot(b, w, |sign, m| {
-            for i in 0..6 {
-                signal[i] += sign * m[i];
+            for (sum, value) in signal.iter_mut().zip(m) {
+                *sum += sign * value;
             }
         });
-        let mut order = [0, 1, 2, 3, 4, 5];
+        let mut order: [usize; OPERANDS.len()] = std::array::from_fn(|i| i);
         order.sort_by(|&a, &b| signal[b].abs().total_cmp(&signal[a].abs()));
         let (mut x, mut y) = (order[0], order[1]);
         let start = (b.hash >> 17) as usize;
@@ -682,12 +722,12 @@ mod tests {
 
     #[test]
     fn rpn_stack_and_numeric_guards() {
-        let m = [2.0, -3.0, 0.5, 0.0, 1.0, 1.0];
+        let m = [2.0, -3.0, 0.5, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0];
         assert_eq!(p("WDir WLat Sub 2 Mul").eval(&m), 10.0);
         assert_eq!(p("WDir PawnFlux Div").eval(&m), 0.0);
         assert!(p("1000 Exp").eval(&m).is_finite());
         assert!((p("WDir Saturate").eval(&m) - 2.0 / 2.8).abs() < 1e-12);
-        assert_eq!(p("WDir").eval(&[f64::NAN; 6]), 0.0);
+        assert_eq!(p("WDir").eval(&[f64::NAN; 9]), 0.0);
         for bad in ["", "Add", "WDir WLat", "NaN", "inf", "Foo"] {
             assert!(Program::parse(bad).is_none(), "{bad}");
         }
@@ -779,5 +819,32 @@ mod tests {
         for name in OPERANDS {
             assert!((feature(&p(name), &b, &w) + feature(&p(name), &m, &mw)).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn piece_operands_are_colour_antisymmetric_with_pins_and_shields() {
+        // Связанный конь e2; конь d5, прикрывающий ферзя d7 от ладьи d1.
+        for fen in [
+            "4r2k/8/8/3n4/8/8/4N3/4K3 w - - 0 1",
+            "7k/3q4/8/3n4/8/8/8/3RK3 w - - 0 1",
+        ] {
+            let b = Board::from_fen(fen).unwrap();
+            let m = b.mirrored();
+            let (w, mw) = (crate::wave::analyze(&b).0, crate::wave::analyze(&m).0);
+            for name in ["OwnMass", "EnemyMass", "Bound"] {
+                let value = feature(&p(name), &b, &w);
+                assert!(value != 0.0, "{name} {fen}");
+                assert!((value + feature(&p(name), &m, &mw)).abs() < 1e-5, "{name} {fen}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lone_queen_attack_is_visible() {
+        let b = Board::from_fen("7k/8/8/3n4/8/8/8/3Q2K1 w - - 0 1").unwrap();
+        let w = crate::wave::analyze(&b).0;
+        // Белые видят коня (320), чёрные — ферзя (900).
+        let expected = (320.0 / 900.0 - 1.0) / 8.0;
+        assert!((feature(&p("EnemyMass"), &b, &w) - expected).abs() < 1e-6);
     }
 }

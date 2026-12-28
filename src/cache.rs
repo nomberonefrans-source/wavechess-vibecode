@@ -3,12 +3,14 @@
 //!
 //! Четыре записи на корзину уменьшают вытеснения при совпадении индекса.
 //! Пара ключ/значение читается под версионной меткой: одновременная запись
-//! может дать промах, но не чужую оценку. Все атомики снимка используют
-//! SeqCst; статистика и выбор места для вытеснения не участвуют в снимке.
+//! может дать промах, но не чужую оценку. Метка работает как seqlock
+//! (Acquire/Release и барьеры); статистика и выбор места для вытеснения
+//! не участвуют в снимке. Корзина выровнена на 128 байт: она не пересекает
+//! лишние кэш-линии, а таблица занимает весь бюджет степени двойки.
 
 use crate::counters::Counters;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicU64, Ordering};
 
 const WAYS: usize = 4;
 const VALID_BIT: u64 = 1 << 32;
@@ -31,13 +33,15 @@ impl Entry {
 
     /// None означает занятую или изменившуюся запись. Пустая запись имеет data = 0.
     fn snapshot(&self) -> Option<(u64, u64)> {
-        let before = self.sequence.load(Ordering::SeqCst);
+        let before = self.sequence.load(Ordering::Acquire);
         if before & 1 != 0 {
             return None;
         }
-        let key = self.key.load(Ordering::SeqCst);
-        let data = self.data.load(Ordering::SeqCst);
-        if self.sequence.load(Ordering::SeqCst) != before {
+        let key = self.key.load(Ordering::Relaxed);
+        let data = self.data.load(Ordering::Relaxed);
+        // Чтения ключа и значения не должны уйти за повторную проверку метки.
+        fence(Ordering::Acquire);
+        if self.sequence.load(Ordering::Relaxed) != before {
             return None;
         }
         Some((key, data))
@@ -45,28 +49,31 @@ impl Entry {
 
     /// Одна попытка: вычисление волн не ждёт конкурирующего писателя.
     fn write(&self, key: u64, data: u64) -> bool {
-        let sequence = self.sequence.load(Ordering::SeqCst);
+        let sequence = self.sequence.load(Ordering::Relaxed);
         if sequence & 1 != 0
             || self
                 .sequence
                 .compare_exchange(
                     sequence,
                     sequence.wrapping_add(1),
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
+                    Ordering::Acquire,
+                    Ordering::Relaxed,
                 )
                 .is_err()
         {
             return false;
         }
-        self.key.store(key, Ordering::SeqCst);
-        self.data.store(data, Ordering::SeqCst);
+        // Нечётная метка должна стать видимой раньше новых ключа и значения.
+        fence(Ordering::Release);
+        self.key.store(key, Ordering::Relaxed);
+        self.data.store(data, Ordering::Relaxed);
         self.sequence
-            .store(sequence.wrapping_add(2), Ordering::SeqCst);
+            .store(sequence.wrapping_add(2), Ordering::Release);
         true
     }
 }
 
+#[repr(align(128))]
 struct Bucket {
     entries: [Entry; WAYS],
     next: AtomicU64,
