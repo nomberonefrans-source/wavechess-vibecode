@@ -29,6 +29,7 @@ const AMP: [f32; 6] = [1.0, 0.55, 0.55, 0.35, 0.20, 0.12];
 /// Затухание луча с расстоянием.
 const DAMP: [f32; 8] = [1.0, 0.93, 0.8649, 0.8044, 0.7481, 0.6957, 0.6470, 0.6017];
 
+#[derive(Clone)]
 pub struct WaveField {
     pub charge: [f32; 64],
     pub amp: [[f32; 64]; 2],
@@ -47,6 +48,11 @@ pub struct WaveField {
     pub raw_hits: [[u8; 64]; 2],
     /// Фигуры, за которыми по лучу стоит более ценная цель.
     pub shield: u64,
+}
+
+#[cfg(feature = "graph")]
+thread_local! {
+    static FIELD_CACHE: std::cell::RefCell<Option<([i8; 64], u32, u32, WaveField)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Король как бьющая фигура: брать защищённую фигуру он не может, поэтому масса «бесконечная».
@@ -160,6 +166,17 @@ impl WaveField {
     }
 
     pub fn compute_with(b: &Board, ps: &Ps) -> WaveField {
+        #[cfg(feature = "graph")]
+        {
+            if let Some(w) = FIELD_CACHE.with(|cache| {
+                let cache = cache.borrow();
+                cache.as_ref().filter(|(sq, own, enemy, _)| *sq == b.sq && *own == ps.xray_own.to_bits() && *enemy == ps.xray_enemy.to_bits()).map(|(_, _, _, w)| w.clone())
+            }) {
+                let mut w = w;
+                w.board = *b;
+                return w;
+            }
+        }
         let mut w = WaveField {
             charge: [0.0; 64],
             amp: [[0.0; 64]; 2],
@@ -293,6 +310,8 @@ impl WaveField {
                 }
             }
         }
+        #[cfg(feature = "graph")]
+        FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone())));
         w
     }
 }
