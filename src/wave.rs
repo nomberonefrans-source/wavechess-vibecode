@@ -221,10 +221,18 @@ impl WaveField {
         if !_optimized { find_pins(b, &mut w.pin); }
         #[cfg(not(feature = "delta"))]
         find_pins(b, &mut w.pin);
-        for s in 0..64usize {
+        for s in 0..64usize { emit_source(b, ps, &mut w, s); }
+        #[cfg(feature = "graph")]
+        if _optimized { FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone()))); }
+        w
+    }
+}
+
+
+fn emit_source(b: &Board, ps: &Ps, w: &mut WaveField, s: usize) {
             let p = b.sq[s];
             if p == 0 {
-                continue;
+                return;
             }
             let c: usize = if p > 0 { 0 } else { 1 };
             let sg = p.signum();
@@ -340,11 +348,6 @@ impl WaveField {
                     }
                 }
             }
-        }
-        #[cfg(feature = "graph")]
-        if _optimized { FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone()))); }
-        w
-    }
 }
 
 /// Один допустимый перенос источника на клетку столкновения. Масса короля
