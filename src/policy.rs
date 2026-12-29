@@ -154,7 +154,7 @@ impl Attention {
             for (d, ray) in RAYS[s].iter().enumerate() {
                 let head = d % 2;
                 for (i, &q) in ray.squares().iter().enumerate() {
-                    let decay = 1.0 / (1.0 + i as f32);
+                    let decay = [1.0f32, 0.5, 1.0 / 3.0, 0.25, 0.2, 1.0 / 6.0, 1.0 / 7.0][i];
                     sums[head] += decay * signal[q as usize];
                     norm[head] += decay;
                     // Potential pressure through a blocker is already in
@@ -190,11 +190,10 @@ pub(crate) struct Transition {
     pub preference: f32,
     pub check: bool,
     pub attention: f32,
-    protected: bool,
 }
 
 /// Generate the child board once for both the policy and the full wave evaluation.
-pub(crate) fn transitions(b: &Board, game: &[u64], chain: &[u64]) -> Vec<Transition> {
+pub(crate) fn transitions(b: &Board, _game: &[u64], _chain: &[u64]) -> Vec<Transition> {
     let mut pseudo = MoveList::new();
     b.gen_pseudo(&mut pseudo, false);
     let field = WaveField::compute_with(b, &Ps::load());
@@ -213,25 +212,12 @@ pub(crate) fn transitions(b: &Board, game: &[u64], chain: &[u64]) -> Vec<Transit
         }
         let check = checks.possible(b, mv) && after.in_check();
         let preference = preference(b, &field, mv, check);
-        // Уход старшей фигуры из-под удара тоже форсированный импульс.
-        let escape = b.sq[from].abs() >= KNIGHT
-            && b.sq[from].abs() != KING
-            && field.amp[1 - own][from] > 0.0
-            && field.amp[1 - own][mv.to as usize] == 0.0;
-        let protected = check
-            || escape
-            || mv.promo != 0
-            || mv.flag == FLAG_EP
-            || b.sq[mv.to as usize] != 0
-            || game.contains(&after.hash)
-            || chain.contains(&after.hash);
         moves.push(Transition {
             mv,
             board: after,
             preference,
             check,
             attention: attention.priority(mv),
-            protected,
         });
     }
     moves.sort_by(|a, b| b.preference.total_cmp(&a.preference));
@@ -287,9 +273,6 @@ mod tests {
         let full = transitions(&b, &[], &[]);
         let compact = transitions(&b, &[], &[b.hash]);
         assert_eq!(compact.len(), b.legal_moves().n);
-        for t in full.iter().filter(|t| t.protected) {
-            assert!(compact.iter().any(|c| c.mv == t.mv));
-        }
         for t in &full {
             assert!(compact.iter().any(|c| c.mv == t.mv));
             assert!(t.attention.is_finite() && (0.0..=1.0).contains(&t.attention));
