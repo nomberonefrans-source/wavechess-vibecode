@@ -251,7 +251,8 @@ fn settle_with_moves(
     history: Option<&[u64]>,
 ) -> LocalScore {
     let ps = Ps::load();
-    let (w, e) = wave::analyze_with(b, &ps);
+    let mut flows = [f32::NAN; 64];
+    let (w, e) = wave::analyze_with_flows(b, &ps, &mut flows);
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
@@ -309,7 +310,9 @@ fn settle_with_moves(
         if p == 0 || p.signum() == mover || p.abs() == KING {
             continue;
         }
-        let g = wave::exchange(&w, mi, oi, s, wave::MASS[(p.abs() - 1) as usize]);
+        let g = if flows[s].is_nan() {
+            wave::exchange(&w, mi, oi, s, wave::MASS[(p.abs() - 1) as usize])
+        } else { flows[s] };
         if g > g1 {
             targets = [s, targets[0]];
             g2 = g1;
