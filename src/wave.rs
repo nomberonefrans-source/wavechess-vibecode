@@ -171,8 +171,12 @@ impl WaveField {
     }
 
     pub fn compute_with(b: &Board, ps: &Ps) -> WaveField {
+        Self::compute_impl(b, ps, true)
+    }
+
+    fn compute_impl(b: &Board, ps: &Ps, _optimized: bool) -> WaveField {
         #[cfg(feature = "graph")]
-        {
+        if _optimized {
             if let Some(w) = FIELD_CACHE.with(|cache| {
                 let cache = cache.borrow();
                 cache.as_ref().filter(|(sq, own, enemy, _)| *sq == b.sq && *own == ps.xray_own.to_bits() && *enemy == ps.xray_enemy.to_bits()).map(|(_, _, _, w)| w.clone())
@@ -195,7 +199,7 @@ impl WaveField {
             shield: 0,
         };
         #[cfg(feature = "delta")]
-        {
+        if _optimized {
             // Pins depend only on the two kings' rays. Reuse only if every
             // square on those rays has identical occupancy and piece type.
             PIN_CACHE.with(|cache| {
@@ -213,6 +217,8 @@ impl WaveField {
                 *cache = Some((*b, w.pin));
             });
         }
+        #[cfg(feature = "delta")]
+        if !_optimized { find_pins(b, &mut w.pin); }
         #[cfg(not(feature = "delta"))]
         find_pins(b, &mut w.pin);
         for s in 0..64usize {
@@ -336,7 +342,7 @@ impl WaveField {
             }
         }
         #[cfg(feature = "graph")]
-        FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone())));
+        if _optimized { FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone()))); }
         w
     }
 }
