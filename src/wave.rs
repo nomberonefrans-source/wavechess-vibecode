@@ -159,6 +159,11 @@ fn find_pins(b: &Board, pin: &mut [u8; 64]) {
     }
 }
 
+#[cfg(feature = "delta")]
+thread_local! {
+    static PIN_CACHE: std::cell::RefCell<Option<(Board, [u8; 64])>> = const { std::cell::RefCell::new(None) };
+}
+
 impl WaveField {
     #[cfg(test)]
     pub fn compute(b: &Board) -> WaveField {
@@ -189,6 +194,26 @@ impl WaveField {
             raw_hits: [[0; 64]; 2],
             shield: 0,
         };
+        #[cfg(feature = "delta")]
+        {
+            // Pins depend only on the two kings' rays. Reuse only if every
+            // square on those rays has identical occupancy and piece type.
+            PIN_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                let reuse = cache.as_ref().filter(|(old, _)| {
+                    old.ksq == b.ksq && b.ksq.iter().all(|&k| {
+                        RAYS[k as usize].iter().all(|ray| ray.squares().iter().all(|&s| old.sq[s as usize] == b.sq[s as usize]))
+                    })
+                });
+                if let Some((_, pin)) = reuse {
+                    w.pin = *pin;
+                } else {
+                    find_pins(b, &mut w.pin);
+                }
+                *cache = Some((*b, w.pin));
+            });
+        }
+        #[cfg(not(feature = "delta"))]
         find_pins(b, &mut w.pin);
         for s in 0..64usize {
             let p = b.sq[s];
