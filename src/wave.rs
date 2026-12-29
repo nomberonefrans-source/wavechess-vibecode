@@ -592,7 +592,7 @@ fn cheb(a: usize, b: usize) -> i32 {
 /// или у чужого короля. Защита гасит резонанс. На фигуре он масштабируется долей
 /// её массы, которую реально даёт размен: навал без выгоды ничего не получает.
 /// Связка уже учтена в `placement`, здесь удваивает только заслон.
-fn resonance(b: &Board, w: &WaveField) -> f32 {
+fn resonance(b: &Board, w: &WaveField, flows: &mut Option<&mut [f32; 64]>) -> f32 {
     let mut total = 0.0;
     for c in 0..2usize {
         let sign = if c == 0 { 1.0 } else { -1.0 };
@@ -605,7 +605,9 @@ fn resonance(b: &Board, w: &WaveField) -> f32 {
                 continue;
             }
             let mass = MASS[(p.abs() - 1) as usize];
-            let flux = (exchange(w, c, 1 - c, s, mass) / mass).min(1.0);
+            let gain = exchange(w, c, 1 - c, s, mass);
+            if let Some(cache) = flows.as_deref_mut() { cache[s] = gain; }
+            let flux = (gain / mass).min(1.0);
             let bound = w.shield & (1u64 << s) != 0;
             let target = (mass / 100.0).sqrt() * if bound { 2.0 } else { 1.0 };
             total += sign * waves(s) * target * flux;
@@ -668,6 +670,15 @@ pub fn analyze(b: &Board) -> (WaveField, Energy) {
 }
 
 pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
+    analyze_impl(b, ps, None)
+}
+
+pub(crate) fn analyze_with_flows(b: &Board, ps: &Ps, flows: &mut [f32; 64]) -> (WaveField, Energy) {
+    flows.fill(f32::NAN);
+    analyze_impl(b, ps, Some(flows))
+}
+
+fn analyze_impl(b: &Board, ps: &Ps, mut flows: Option<&mut [f32; 64]>) -> (WaveField, Energy) {
     let w = WaveField::compute_with(b, ps);
     let t = tables();
     let mut e = Energy::default();
@@ -825,7 +836,7 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         e.spectral = ps.spectral * crate::spectral::support(direct_control, &w.charge);
     }
     if ps.resonance > 0.0 {
-        e.resonance = ps.resonance * resonance(b, &w);
+        e.resonance = ps.resonance * resonance(b, &w, &mut flows);
     }
     e.total = e.mass
         + e.control
