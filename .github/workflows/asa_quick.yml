@@ -30,15 +30,19 @@ jobs:
           CARGO_TARGET_DIR="$PWD/../baseline-target" cargo build --release --locked --manifest-path ../baseline/Cargo.toml
           cp ../baseline-target/release/wavechess ../baseline-engine
           sha256sum target/release/wavechess ../baseline-engine | tee results/binaries.txt
+      - name: Build Core control
+        run: |
+          CARGO_TARGET_DIR="$PWD/../core-target" cargo build --release --locked --features core
+          cp ../core-target/release/wavechess ../core-engine
       - name: Tactical suite at equal nodes
         run: |
           set -o pipefail
-          python tests/quick_tactics.py --engine base=../baseline-engine --engine wavecore=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
+          python tests/quick_tactics.py --engine base=../baseline-engine --engine core=../core-engine --engine wavecore=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
       - name: 50 paired games at equal time
         if: success() || failure()
         run: |
           set -o pipefail
-          python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 25 --movetime-ms 40 --seed 62030 --workers 2 --output results/match.json | tee results/match.log
+          /usr/bin/time -v -o results/time-rss.txt python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 25 --movetime-ms 40 --seed 62030 --workers 2 --output results/match.json | tee results/match.log
       - name: 50 games at equal nodes
         run: |
           set -o pipefail
@@ -46,7 +50,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { cat results/binaries.txt 2>/dev/null || true; cat results/tactics.log 2>/dev/null || true; cat results/match.json 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+          { cat results/binaries.txt 2>/dev/null || true; cat results/tactics.log 2>/dev/null || true; cat results/match.json 2>/dev/null || true; cat results/nodes.json 2>/dev/null || true; cat results/*-rss.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
