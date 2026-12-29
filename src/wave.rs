@@ -50,11 +50,6 @@ pub struct WaveField {
     pub shield: u64,
 }
 
-#[cfg(feature = "graph")]
-thread_local! {
-    static FIELD_CACHE: std::cell::RefCell<Option<([i8; 64], u32, u32, WaveField)>> = const { std::cell::RefCell::new(None) };
-}
-
 /// Король как бьющая фигура: брать защищённую фигуру он не может, поэтому масса «бесконечная».
 pub const KING_ATTACK_MASS: f32 = 20000.0;
 
@@ -171,17 +166,6 @@ impl WaveField {
     }
 
     fn compute_impl(b: &Board, ps: &Ps, _optimized: bool) -> WaveField {
-        #[cfg(feature = "graph")]
-        if _optimized {
-            if let Some(w) = FIELD_CACHE.with(|cache| {
-                let cache = cache.borrow();
-                cache.as_ref().filter(|(sq, own, enemy, _)| *sq == b.sq && *own == ps.xray_own.to_bits() && *enemy == ps.xray_enemy.to_bits()).map(|(_, _, _, w)| w.clone())
-            }) {
-                let mut w = w;
-                w.board = *b;
-                return w;
-            }
-        }
         let mut w = WaveField {
             charge: [0.0; 64],
             amp: [[0.0; 64]; 2],
@@ -200,9 +184,13 @@ impl WaveField {
             delta_emit(b, ps, &mut w);
             return w;
         }
-        for s in 0..64usize { let pin = w.pin[s]; emit_source(b, ps, &mut w, s, pin); }
         #[cfg(feature = "graph")]
-        if _optimized { FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone()))); }
+        if _optimized {
+            graph_emit(b, ps, &mut w);
+            return w;
+        }
+        for s in 0..64usize { let pin = w.pin[s]; emit_source(b, ps, &mut w, s, pin); }
+
         w
     }
 }
@@ -232,10 +220,10 @@ impl WaveSink for WaveField {
     fn charge(&mut self, s: usize, value: f32) { self.charge[s] = value; }
     fn shield(&mut self, s: usize) { self.shield |= 1u64 << s; }
 }
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "graph"))]
 #[derive(Clone, Copy)]
 enum Event { Add(u8,u8,WaveKind,f32), Charge(u8,f32), Shield(u8) }
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "graph"))]
 impl WaveSink for Vec<Event> {
     fn add(&mut self,c:usize,s:usize,k:WaveKind,v:f32) { self.push(Event::Add(c as u8,s as u8,k,v)); }
     fn charge(&mut self,s:usize,v:f32) { self.push(Event::Charge(s as u8,v)); }
@@ -245,7 +233,7 @@ impl WaveSink for Vec<Event> {
 struct DeltaState { sq:[i8;64], pin:[u8;64], params:(u32,u32), events:[Vec<Event>;64], valid:bool }
 #[cfg(feature = "delta")]
 thread_local! { static DELTA: std::cell::RefCell<DeltaState> = std::cell::RefCell::new(DeltaState { sq:[0;64],pin:[0;64],params:(0,0),events:std::array::from_fn(|_|Vec::new()),valid:false }); }
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "graph"))]
 fn build_dependencies(s:usize,p:i8)->u64 {
     let mut mask=1u64<<s;
     match p.abs() {
@@ -259,7 +247,7 @@ fn build_dependencies(s:usize,p:i8)->u64 {
     }
     mask
 }
-#[cfg(feature = "delta")]
+#[cfg(any(feature = "delta", feature = "graph"))]
 fn dependencies(s:usize,p:i8)->u64 {
     static MASKS: OnceLock<[[u64;64];7]> = OnceLock::new();
     MASKS.get_or_init(|| std::array::from_fn(|p| std::array::from_fn(|s| build_dependencies(s,p as i8))))[p.abs() as usize][s]
@@ -286,6 +274,51 @@ fn delta_emit(b:&Board,ps:&Ps,w:&mut WaveField) {
             }
         }
         d.sq=b.sq; d.pin=w.pin; d.params=params; d.valid=true;
+    });
+}
+
+
+#[cfg(feature = "graph")]
+#[derive(PartialEq, Eq)]
+struct SourceKey { piece:i8, pin:u8, params:(u32,u32), occupancy:[i8;64] }
+#[cfg(feature = "graph")]
+struct GraphEntry { key:SourceKey, events:Vec<Event> }
+#[cfg(feature = "graph")]
+thread_local! {
+    static SOURCE_GRAPH: std::cell::RefCell<[Vec<GraphEntry>;64]> =
+        std::cell::RefCell::new(std::array::from_fn(|_|Vec::new()));
+}
+#[cfg(feature = "graph")]
+fn graph_emit(b:&Board,ps:&Ps,w:&mut WaveField) {
+    SOURCE_GRAPH.with(|cell| {
+        let mut graph=cell.borrow_mut();
+        for s in 0..64 {
+            let piece=b.sq[s];
+            if piece==0 {continue;}
+            let mut mask=dependencies(s,piece);
+            let mut occupancy=[0i8;64];
+            while mask!=0 {
+                let t=mask.trailing_zeros() as usize;
+                mask &= mask-1;
+                occupancy[t]=b.sq[t];
+            }
+            let key=SourceKey {piece,pin:w.pin[s],params:(ps.xray_own.to_bits(),ps.xray_enemy.to_bits()),occupancy};
+            let entries=&mut graph[s];
+            let idx=if let Some(i)=entries.iter().position(|e|e.key==key) {i} else {
+                let mut events=Vec::new();
+                emit_source(b,ps,&mut events,s,w.pin[s]);
+                if entries.len()==4 {entries.remove(0);}
+                entries.push(GraphEntry{key,events});
+                entries.len()-1
+            };
+            for &event in &entries[idx].events {
+                match event {
+                    Event::Add(c,t,k,v)=>w.add(c as usize,t as usize,k,v),
+                    Event::Charge(t,v)=>w.charge(t as usize,v),
+                    Event::Shield(t)=>w.shield(t as usize),
+                }
+            }
+        }
     });
 }
 
