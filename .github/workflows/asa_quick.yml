@@ -46,10 +46,16 @@ jobs:
         run: |
           set -o pipefail
           python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 25 --nodes 4096 --seed 62030 --workers 2 --output results/nodes.json | tee results/nodes.log
+      - name: Isolate experimental feature against Core
+        if: matrix.features != 'core'
+        run: |
+          set -o pipefail
+          python tests/asa_duel.py --a target/release/wavechess --b ../core-engine --pairs 25 --nodes 4096 --seed 62030 --workers 2 --output results/core-nodes.json
+          python tests/asa_duel.py --a target/release/wavechess --b ../core-engine --pairs 25 --movetime-ms 40 --seed 62030 --workers 2 --output results/core-time.json
       - name: Summary
         if: always()
         run: |
-          { cat results/binaries.txt 2>/dev/null || true; cat results/tactics.log 2>/dev/null || true; cat results/match.json 2>/dev/null || true; cat results/nodes.json 2>/dev/null || true; cat results/*-rss.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+          { cat results/binaries.txt 2>/dev/null || true; cat results/tactics.log 2>/dev/null || true; cat results/match.json 2>/dev/null || true; cat results/nodes.json 2>/dev/null || true; cat results/core-nodes.json 2>/dev/null || true; cat results/core-time.json 2>/dev/null || true; cat results/*-rss.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
