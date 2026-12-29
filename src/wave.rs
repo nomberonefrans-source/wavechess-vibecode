@@ -381,14 +381,17 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
         // Одинаковый порядок при зеркальном отражении с заменой цветов.
         (mass as u16, if side > 0 { from } else { from ^ 56 })
     };
+    let mut keys = [(0u16, 0u8); 32];
+    for i in 0..count { keys[i] = order(sources[i]); }
     for i in 0..count {
         let mut lightest = i;
         for j in (i + 1)..count {
-            if order(sources[j]) < order(sources[lightest]) {
+            if keys[j] < keys[lightest] {
                 lightest = j;
             }
         }
         sources.swap(i, lightest);
+        keys.swap(i, lightest);
         let t = transfer(b, sources[i] as usize, to, side);
         if !t.board.attacked(t.board.ksq[own] as usize, -side) {
             return Some(t);
@@ -411,18 +414,19 @@ fn flow(
     mut balance: f32,
 ) -> f32 {
     let mut next_wave = incident(&b, to, side);
+    // A look-ahead already computed on the exact same board can be reused
+    // on the following iteration, including a known absence of attackers.
+    let mut cached_response: Option<Option<Transfer>> = None;
     // Каждый перенос убирает одну фигуру; даже некорректный плотный FEN ограничен 64 клетками.
     for _ in 0..64 {
         let Some(t) = next_wave else { break };
         let reward = target + t.promotion;
-        let response = incident(&t.board, to, -side);
+        let response = cached_response.take().unwrap_or_else(|| incident(&t.board, to, -side));
         if let Some(answer) = response {
             if t.mass > reward {
-                let refund = if incident(&answer.board, to, side).is_some() {
-                    answer.mass
-                } else {
-                    0.0
-                };
+                let lookahead = incident(&answer.board, to, side);
+                let refund = if lookahead.is_some() { answer.mass } else { 0.0 };
+                cached_response = Some(lookahead);
                 if reward - t.mass + refund < 0.0 {
                     break;
                 }
