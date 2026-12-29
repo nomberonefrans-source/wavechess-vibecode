@@ -477,6 +477,10 @@ pub(crate) fn capture_flow_on(b: &Board, square: usize) -> f32 {
     if victim.signum() != -b.side || victim.abs() == KING {
         return 0.0;
     }
+    #[cfg(feature = "lazy")]
+    if !b.attacked(square, b.side) {
+        return 0.0;
+    }
     flow(
         *b,
         square,
