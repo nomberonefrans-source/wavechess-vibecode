@@ -1170,9 +1170,9 @@ mod wavecore_equivalence {
                         }
                     }
                     let moves = b.legal_moves();
-                    if moves.is_empty() { break; }
+                    if moves.n == 0 { break; }
                     seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    b = b.make(moves[(seed >> 32) as usize % moves.len()]);
+                    b = b.make(moves.m[(seed >> 32) as usize % moves.n]);
                 }
             }
         }
