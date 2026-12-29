@@ -18,3 +18,4 @@ debug = false
 default = []
 core = []
 graph = ["core"]
+lazy = ["core"]
