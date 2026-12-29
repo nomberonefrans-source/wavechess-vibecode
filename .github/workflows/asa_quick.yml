@@ -9,7 +9,11 @@ permissions:
 jobs:
   quick:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [core, graph]
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -17,11 +21,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -r tests/requirements.txt
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked --features ${{ matrix.features }}
       - name: Build pinned baseline and candidate
         run: |
           mkdir -p results
-          cargo build --release --locked
+          cargo build --release --locked --features ${{ matrix.features }}
           git worktree add --detach ../baseline 8a4f32e9c87c4fae132ee86cc6c9b04b35c565de
           CARGO_TARGET_DIR="$PWD/../baseline-target" cargo build --release --locked --manifest-path ../baseline/Cargo.toml
           cp ../baseline-target/release/wavechess ../baseline-engine
@@ -30,11 +34,15 @@ jobs:
         run: |
           set -o pipefail
           python tests/quick_tactics.py --engine base=../baseline-engine --engine wavecore=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
-      - name: 100 paired games at equal time
+      - name: 50 paired games at equal time
         if: success() || failure()
         run: |
           set -o pipefail
-          python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 50 --movetime-ms 40 --seed 62030 --workers 2 --output results/match.json | tee results/match.log
+          python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 25 --movetime-ms 40 --seed 62030 --workers 2 --output results/match.json | tee results/match.log
+      - name: 50 games at equal nodes
+        run: |
+          set -o pipefail
+          python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 25 --nodes 4096 --seed 62030 --workers 2 --output results/nodes.json | tee results/nodes.log
       - name: Summary
         if: always()
         run: |
@@ -42,6 +50,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wavecore-measurements
+          name: wavecore-${{ matrix.features }}-measurements
           path: results/
           if-no-files-found: warn
