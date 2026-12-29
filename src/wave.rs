@@ -280,7 +280,7 @@ fn delta_emit(b:&Board,ps:&Ps,w:&mut WaveField) {
 
 #[cfg(feature = "graph")]
 #[derive(PartialEq, Eq)]
-struct SourceKey { piece:i8, pin:u8, params:(u32,u32), occupancy:[i8;64] }
+struct SourceKey { piece:i8, pin:u8, params:(u32,u32), occupancy:[u64;4] }
 #[cfg(feature = "graph")]
 struct GraphEntry { key:SourceKey, events:Vec<Event> }
 #[cfg(feature = "graph")]
@@ -295,19 +295,19 @@ fn graph_emit(b:&Board,ps:&Ps,w:&mut WaveField) {
         for s in 0..64 {
             let piece=b.sq[s];
             if piece==0 {continue;}
-            let mut mask=dependencies(s,piece);
-            let mut occupancy=[0i8;64];
+            let mut mask=dependencies(s,piece) & !(1u64 << s);
+            let mut occupancy=[0u64;4];
             while mask!=0 {
                 let t=mask.trailing_zeros() as usize;
                 mask &= mask-1;
-                occupancy[t]=b.sq[t];
+                occupancy[t / 16] |= ((b.sq[t] + 6) as u64) << ((t % 16) * 4);
             }
             let key=SourceKey {piece,pin:w.pin[s],params:(ps.xray_own.to_bits(),ps.xray_enemy.to_bits()),occupancy};
             let entries=&mut graph[s];
             let idx=if let Some(i)=entries.iter().position(|e|e.key==key) {i} else {
-                let mut events=Vec::new();
+                let mut events=if entries.len()==4 { entries.swap_remove(0).events } else { Vec::new() };
+                events.clear();
                 emit_source(b,ps,&mut events,s,w.pin[s]);
-                if entries.len()==4 {entries.remove(0);}
                 entries.push(GraphEntry{key,events});
                 entries.len()-1
             };
