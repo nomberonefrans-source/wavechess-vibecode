@@ -1,7 +1,7 @@
-name: ASA quick experiment
+name: WaveCore quick experiment
 on:
   push:
-    branches: ['experiment/sol62-asa']
+    branches: ['experiment/sol62-cheap-nodes', 'experiment/sol62-wavegraph', 'experiment/sol62-lazywave']
     paths: ['src/**', 'tests/**', '.github/workflows/asa_quick.yml']
   workflow_dispatch:
 permissions:
@@ -22,14 +22,14 @@ jobs:
         run: |
           mkdir -p results
           cargo build --release --locked
-          git worktree add --detach ../baseline a639bddb414cbb635bc246c62315443a62309b98
+          git worktree add --detach ../baseline 8a4f32e9c87c4fae132ee86cc6c9b04b35c565de
           CARGO_TARGET_DIR="$PWD/../baseline-target" cargo build --release --locked --manifest-path ../baseline/Cargo.toml
           cp ../baseline-target/release/wavechess ../baseline-engine
           sha256sum target/release/wavechess ../baseline-engine | tee results/binaries.txt
       - name: Tactical suite at equal nodes
         run: |
           set -o pipefail
-          python tests/quick_tactics.py --engine base=../baseline-engine --engine asa=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
+          python tests/quick_tactics.py --engine base=../baseline-engine --engine wavecore=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
       - name: 100 paired games at equal time
         if: success() || failure()
         run: |
@@ -42,6 +42,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: asa-quick-measurements
+          name: wavecore-measurements
           path: results/
           if-no-files-found: warn
