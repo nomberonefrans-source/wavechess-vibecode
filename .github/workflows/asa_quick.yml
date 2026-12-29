@@ -1,0 +1,47 @@
+name: ASA quick experiment
+on:
+  push:
+    branches: ['experiment/sol62-asa']
+    paths: ['src/**', 'tests/**', '.github/workflows/asa_quick.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r tests/requirements.txt
+      - run: cargo test --release --locked
+      - name: Build pinned baseline and candidate
+        run: |
+          mkdir -p results
+          cargo build --release --locked
+          git worktree add --detach ../baseline a639bddb414cbb635bc246c62315443a62309b98
+          CARGO_TARGET_DIR="$PWD/../baseline-target" cargo build --release --locked --manifest-path ../baseline/Cargo.toml
+          cp ../baseline-target/release/wavechess ../baseline-engine
+          sha256sum target/release/wavechess ../baseline-engine | tee results/binaries.txt
+      - name: Tactical suite at equal nodes
+        run: |
+          set -o pipefail
+          python tests/quick_tactics.py --engine base=../baseline-engine --engine asa=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
+      - name: 100 paired games at equal time
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 50 --movetime-ms 40 --seed 62030 --workers 2 --output results/match.json | tee results/match.log
+      - name: Summary
+        if: always()
+        run: |
+          { cat results/binaries.txt 2>/dev/null || true; cat results/tactics.log 2>/dev/null || true; cat results/match.json 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asa-quick-measurements
+          path: results/
+          if-no-files-found: warn

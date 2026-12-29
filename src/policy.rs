@@ -103,11 +103,93 @@ fn preference(b: &Board, w: &WaveField, mv: Move, check: bool) -> f32 {
         .sum()
 }
 
+// Sparse geometric attention, shared by all moves of a position.
+// It is a scheduling hint, not a centipawn evaluation or a legality filter.
+// A single field is projected per position; the fixed ray/jump geometry
+// is already compiled into the engine. The mixture depends on pawn congestion
+// and remaining non-pawn material.
+struct Attention {
+    field: [f32; 64],
+}
+impl Attention {
+    fn new(b: &Board, w: &WaveField) -> Self {
+        let own = b.side_idx();
+        let opp = 1 - own;
+        let mut blocked = 0.0f32;
+        let mut pawns = 0.0f32;
+        let mut material = 0.0f32;
+        for (s, &p) in b.sq.iter().enumerate() {
+            if p.abs() == PAWN {
+                pawns += 1.0;
+                let r = rank_of(s) + p.signum();
+                if inside(file_of(s), r) && b.sq[sq_of(file_of(s), r)] != 0 {
+                    blocked += 1.0;
+                }
+            } else if (KNIGHT..=QUEEN).contains(&p.abs()) {
+                material += value(p);
+            }
+        }
+        let closed = blocked / pawns.max(1.0);
+        let phase = (material / 62.0).clamp(0.0, 1.0);
+        let mut signal = [0.0f32; 64];
+        for s in 0..64 {
+            let pressure = w.amp[opp][s];
+            let support = w.amp[own][s];
+            let latent = w.latent[own][s] + w.latent[opp][s];
+            // Unresolved contacts and x-rays attract attention; empty king
+            // neighbourhoods still carry a signal.
+            let target = if b.sq[s].signum() == -b.side {
+                value(b.sq[s]).min(5.0) / 5.0
+            } else { 0.0 };
+            let king = 1.0 / (1.0 + distance(s, b.ksq[opp] as usize));
+            signal[s] = (pressure + support + latent) / (1.0 + pressure + support + latent)
+                + 0.4 * target + 0.5 * phase * king;
+        }
+        // Project three sparse, fixed geometric heads. Normalize each by its
+        // actual support so board edges do not acquire a spurious penalty.
+        let mut field = [0.0; 64];
+        for s in 0..64 {
+            let mut sums = [0.0f32; 3];
+            let mut norm = [0.0f32; 3];
+            for (d, ray) in RAYS[s].iter().enumerate() {
+                let head = d % 2;
+                for (i, &q) in ray.squares().iter().enumerate() {
+                    let decay = 1.0 / (1.0 + i as f32);
+                    sums[head] += decay * signal[q as usize];
+                    norm[head] += decay;
+                    // Potential pressure through a blocker is already in
+                    // latent; do not count the same open ray twice.
+                    if b.sq[q as usize] != 0 { break; }
+                }
+            }
+            for jump in &JUMPS[s] {
+                if let Some(&q) = jump.squares().first() {
+                    sums[2] += signal[q as usize];
+                    norm[2] += 1.0;
+                }
+            }
+            let line = 1.0 - 0.65 * closed;
+            let jump = 0.35 + 0.65 * closed;
+            field[s] = line * (sums[0] / norm[0].max(1.0) + sums[1] / norm[1].max(1.0))
+                + jump * sums[2] / norm[2].max(1.0) + 0.25 * signal[s];
+        }
+        Self { field }
+    }
+
+    fn priority(&self, mv: Move) -> f32 {
+        // Both endpoints matter: vacating a contested line can be as
+        // informative as entering one. Bounded to avoid swamping the prior.
+        (0.5 * self.field[mv.to as usize] + 0.25 * self.field[mv.from as usize])
+            .clamp(0.0, 1.0)
+    }
+}
+
 pub(crate) struct Transition {
     pub mv: Move,
     pub board: Board,
     pub preference: f32,
     pub check: bool,
+    pub attention: f32,
     protected: bool,
 }
 
@@ -116,6 +198,7 @@ pub(crate) fn transitions(b: &Board, game: &[u64], chain: &[u64]) -> Vec<Transit
     let mut pseudo = MoveList::new();
     b.gen_pseudo(&mut pseudo, false);
     let field = WaveField::compute_with(b, &Ps::load());
+    let attention = Attention::new(b, &field);
     let mut moves = Vec::with_capacity(pseudo.n);
     let own = b.side_idx();
     let checks = crate::checks::CheckMap::new(b, field.raw_hits[own][b.ksq[1 - own] as usize] != 0);
@@ -147,6 +230,7 @@ pub(crate) fn transitions(b: &Board, game: &[u64], chain: &[u64]) -> Vec<Transit
             board: after,
             preference,
             check,
+            attention: attention.priority(mv),
             protected,
         });
     }
@@ -156,17 +240,11 @@ pub(crate) fn transitions(b: &Board, game: &[u64], chain: &[u64]) -> Vec<Transit
     for t in &mut moves {
         t.preference = (t.preference - reference).clamp(-4.0, 3.0);
     }
-    // Do not restrict the root, evasions or imminent fifty-move draws.
-    if !chain.is_empty() && !in_check && b.halfmove < 99 {
-        let mut quiet = 0;
-        moves.retain(|t| {
-            if t.protected {
-                return true;
-            }
-            quiet += 1;
-            quiet <= 5
-        });
-    }
+    // Preserve the original calibrated prior above. Attention changes only
+    // the scheduling order, and every legal move remains available at every
+    // phase (the previous five-quiet-move filter is disabled).
+    moves.sort_by(|a, b| (b.preference + 0.75 * b.attention)
+        .total_cmp(&(a.preference + 0.75 * a.attention)));
     moves
 }
 
@@ -198,6 +276,7 @@ mod tests {
                     })
                     .unwrap();
                 assert!((t.preference - other.preference).abs() < 0.001);
+                assert!((t.attention - other.attention).abs() < 0.001);
             }
         }
     }
@@ -207,16 +286,14 @@ mod tests {
         let b = Board::from_fen("r3k2r/1P6/8/3pP3/8/8/8/R3K2R w KQkq d6 0 15").unwrap();
         let full = transitions(&b, &[], &[]);
         let compact = transitions(&b, &[], &[b.hash]);
-        assert_eq!(compact.iter().filter(|t| !t.protected).count(), 5);
+        assert_eq!(compact.len(), b.legal_moves().n);
         for t in full.iter().filter(|t| t.protected) {
             assert!(compact.iter().any(|c| c.mv == t.mv));
         }
-        let omitted = full
-            .iter()
-            .find(|t| !compact.iter().any(|c| c.mv == t.mv))
-            .unwrap();
-        let history = transitions(&b, &[omitted.board.hash], &[b.hash]);
-        assert!(history.iter().any(|c| c.mv == omitted.mv));
+        for t in &full {
+            assert!(compact.iter().any(|c| c.mv == t.mv));
+            assert!(t.attention.is_finite() && (0.0..=1.0).contains(&t.attention));
+        }
         let checked = Board::from_fen("4k3/8/8/8/2b5/8/4r3/4K3 w - - 0 1").unwrap();
         assert_eq!(
             transitions(&checked, &[], &[checked.hash]).len(),
