@@ -39,7 +39,6 @@ jobs:
           set -o pipefail
           python tests/quick_tactics.py --engine base=../baseline-engine --engine core=../core-engine --engine wavecore=target/release/wavechess --nodes 1024 --details results/tactics.json | tee results/tactics.log
       - name: 50 paired games at equal time
-        if: success() || failure()
         run: |
           set -o pipefail
           /usr/bin/time -v -o results/time-rss.txt python tests/asa_duel.py --a target/release/wavechess --b ../baseline-engine --pairs 25 --movetime-ms 40 --seed 62030 --workers 2 --output results/match.json | tee results/match.log
