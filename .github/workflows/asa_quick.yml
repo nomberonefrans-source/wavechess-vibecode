@@ -2,7 +2,7 @@ name: WaveCore quick experiment
 on:
   push:
     branches: ['experiment/sol62-cheap-nodes', 'experiment/sol62-wavegraph', 'experiment/sol62-lazywave']
-    paths: ['src/**', 'tests/**', '.github/workflows/asa_quick.yml']
+    paths: ['Cargo.toml', 'src/**', 'tests/**', '.github/workflows/asa_quick.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        features: [core, graph]
+        features: [core, graph, lazy]
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
