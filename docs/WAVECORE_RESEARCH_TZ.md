@@ -1,6 +1,6 @@
 # WaveCore research specification
-Preserve V5 wave/particle architecture and ASA baseline 8a4f32e9. No unmeasured features enabled by default.
-## P0: Regression and CI
+Preserve wave/particle architecture. Primary baseline is ASA 8a4f32e9c87c4fae132ee86cc6c9b04b35c565de. Historical V5 investigation is deferred. No unmeasured features enabled by default.
+## Deferred: Historical V5 regression (not a prerequisite)
 Historical farm commits 4d40d3a (164314 NPS) and 016ba22 (96826 NPS) bracket 6783b07. These are not controlled measurements. Compare 2ef0e4b, af82c20, 4d40d3a, 6783b07, 016ba22, 7a22c2a, 498bca7, a639bdd and ASA on same runner, single thread, fixed hash, seeds, positions and parameters; repeat interleaved. Separate node accounting from wall time. Ablate resonance exchange, hypothesis hot-square threshold/operand count/active formula count, cache changes, reflected front and tuned weights. Record calls and time for field, exchange, incident, settle, policy, reflect, cache, legal generation. Report median and p95 ns/node, actual evaluations and cache hits. Inspect UCI protocol failure: stale hardcoded W:Spectral default 16 vs tuned 15.08; test option syntax/range and source-of-truth defaults, not arbitrary historical constant.
 ## P1: Exact cheaper nodes
 Profile before changes. Reuse exchange results within same position, same semantics; avoid duplicate field and policy work. Implement sparse per-source contribution cache with dirty occupancy/ray/pin dependencies; handle promotion, en passant, castling and king moves; compare against reference on legal walks and targeted positions. Preserve float order or prove tolerance and decision stability. Compare bitboards, tables, fixed buffers, SoA and SIMD individually; no unsafe code without justification. Cache static facts only; history/clock-dependent outcomes separate.
@@ -16,3 +16,16 @@ Each experiment independent feature/branch, baseline pinned, no changes to node 
 - https://www.chessprogramming.org/Static_Evaluation_Correction_History
 - https://www.ma.imperial.ac.uk/~agandy/teaching/ltcc/lecture5.pdf (ESS)
 - https://official-stockfish.github.io/docs/stockfish-wiki/Stockfish-FAQ.html (regression uncertainty)
+
+## Mandatory anti-shortcut acceptance gates
+- A feature flag, scaffold, cache, commit or green workflow is not proof of implementation. Distinguish implemented, compiled, verified, benchmarked and accepted. No placeholders or claims without raw evidence.
+- DeltaWave requires actual per-source contribution reuse with dirty occupancy/ray/pin dependencies and special-move invalidation. A pin-only cache does not qualify. Measure dirty source count, reuse, replay cost and memory.
+- WaveGraph requires explicit dependencies and shared subcomputations across related positions. A one-entry board cache does not qualify. Separate static facts from history-dependent search statistics.
+- LazyWave must avoid expensive work using existing exact facts or a validated cascade; duplicate attack detection is not sufficient. Measure avoided calls and added overhead.
+- Audit actual call graph and work per counted node, not just function names. Profile field, exchange, incident, settle, policy, reflect, legal generation, cache, allocation and particles. Instrumentation off in match builds.
+- Fixed baseline SHA, compiler flags, CPU, options, corpus, seeds and node semantics. Interleaved repeated A/B on same runner; warmup; median/p95 ns/node, actual evaluations, cache hits, budget overshoot, engine RSS separately from harness. Establish noise floor. No cross-runner absolute NPS comparisons.
+- Exact changes require independent reference comparison of fields, energy, exchange, ordering and completed trajectories; special moves, pins, mate, draw, cache and thread consistency. Zero mismatches for exact claims. Never weaken tests to hide regressions.
+- Screening uses 25 paired openings (50 games) per mode, 483 tactics, all errors and adjudications reported. Equal-node identical trajectories establish correctness, not Elo improvement. Wide CI is inconclusive. Confirmation uses independent larger paired sample or predeclared SPRT and multiple budgets; predeclare noninferiority margin. No promotion on point estimate alone.
+- Every strength heuristic specifies trigger, complexity, invocation rate, failure modes, ablation and fallback. No new per-node expensive math, allocations or graph traversals without measured compensating benefit. Track cumulative cost against ASA; do not stack unproven features.
+- Research entries require primary source, transferable mechanism, mismatch with WaveChess, cost estimate, falsifiable hypothesis and smallest experiment. Do not implement every method merely to check a box.
+- Work in meaningful stages. Inspect diff and callers, record commands, raw artifacts, failures and next steps. Archive rejected methods with evidence and remove from active matrix. No invented tests, background work or completion claims. Historical V5 investigation resumes only on request or if necessary for controlled interpretation.
