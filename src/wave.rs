@@ -159,10 +159,6 @@ fn find_pins(b: &Board, pin: &mut [u8; 64]) {
     }
 }
 
-#[cfg(feature = "delta")]
-thread_local! {
-    static PIN_CACHE: std::cell::RefCell<Option<(Board, [u8; 64])>> = const { std::cell::RefCell::new(None) };
-}
 
 impl WaveField {
     #[cfg(test)]
@@ -198,30 +194,13 @@ impl WaveField {
             raw_hits: [[0; 64]; 2],
             shield: 0,
         };
+        find_pins(b, &mut w.pin);
         #[cfg(feature = "delta")]
         if _optimized {
-            // Pins depend only on the two kings' rays. Reuse only if every
-            // square on those rays has identical occupancy and piece type.
-            PIN_CACHE.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                let reuse = cache.as_ref().filter(|(old, _)| {
-                    old.ksq == b.ksq && b.ksq.iter().all(|&k| {
-                        RAYS[k as usize].iter().all(|ray| ray.squares().iter().all(|&s| old.sq[s as usize] == b.sq[s as usize]))
-                    })
-                });
-                if let Some((_, pin)) = reuse {
-                    w.pin = *pin;
-                } else {
-                    find_pins(b, &mut w.pin);
-                }
-                *cache = Some((*b, w.pin));
-            });
+            delta_emit(b, ps, &mut w);
+            return w;
         }
-        #[cfg(feature = "delta")]
-        if !_optimized { find_pins(b, &mut w.pin); }
-        #[cfg(not(feature = "delta"))]
-        find_pins(b, &mut w.pin);
-        for s in 0..64usize { emit_source(b, ps, &mut w, s); }
+        for s in 0..64usize { let pin = w.pin[s]; emit_source(b, ps, &mut w, s, pin); }
         #[cfg(feature = "graph")]
         if _optimized { FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone()))); }
         w
@@ -229,7 +208,83 @@ impl WaveField {
 }
 
 
-fn emit_source(b: &Board, ps: &Ps, w: &mut WaveField, s: usize) {
+
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy)]
+enum WaveKind { amp, latent, hits, raw_hits, king_shadow, mobility }
+trait WaveSink {
+    fn add(&mut self, c: usize, s: usize, kind: WaveKind, value: f32);
+    fn charge(&mut self, s: usize, value: f32);
+    fn shield(&mut self, s: usize);
+}
+impl WaveSink for WaveField {
+    #[inline(always)]
+    fn add(&mut self, c: usize, s: usize, kind: WaveKind, value: f32) {
+        match kind {
+            WaveKind::amp => self.amp[c][s] += value,
+            WaveKind::latent => self.latent[c][s] += value,
+            WaveKind::hits => self.hits[c][s] += value as u8,
+            WaveKind::raw_hits => self.raw_hits[c][s] += value as u8,
+            WaveKind::king_shadow => self.king_shadow[c][s] += value,
+            WaveKind::mobility => self.mobility[c] += value,
+        }
+    }
+    fn charge(&mut self, s: usize, value: f32) { self.charge[s] = value; }
+    fn shield(&mut self, s: usize) { self.shield |= 1u64 << s; }
+}
+#[cfg(feature = "delta")]
+#[derive(Clone, Copy)]
+enum Event { Add(u8,u8,WaveKind,f32), Charge(u8,f32), Shield(u8) }
+#[cfg(feature = "delta")]
+impl WaveSink for Vec<Event> {
+    fn add(&mut self,c:usize,s:usize,k:WaveKind,v:f32) { self.push(Event::Add(c as u8,s as u8,k,v)); }
+    fn charge(&mut self,s:usize,v:f32) { self.push(Event::Charge(s as u8,v)); }
+    fn shield(&mut self,s:usize) { self.push(Event::Shield(s as u8)); }
+}
+#[cfg(feature = "delta")]
+struct DeltaState { sq:[i8;64], pin:[u8;64], params:(u32,u32), events:[Vec<Event>;64], valid:bool }
+#[cfg(feature = "delta")]
+thread_local! { static DELTA: std::cell::RefCell<DeltaState> = std::cell::RefCell::new(DeltaState { sq:[0;64],pin:[0;64],params:(0,0),events:std::array::from_fn(|_|Vec::new()),valid:false }); }
+#[cfg(feature = "delta")]
+fn dependencies(s:usize,p:i8)->u64 {
+    let mut mask=1u64<<s;
+    match p.abs() {
+        KNIGHT => for path in &JUMPS[s] { if let Some(&to)=path.squares().first(){mask|=1u64<<to;} },
+        BISHOP|ROOK|QUEEN => for (dir,path) in RAYS[s].iter().enumerate() {
+            if p.abs()==QUEEN || (p.abs()==BISHOP && dir%2==1) || (p.abs()==ROOK && dir%2==0) {
+                for &to in path.squares(){mask|=1u64<<to;}
+            }
+        },
+        _=>{}
+    }
+    mask
+}
+#[cfg(feature = "delta")]
+fn delta_emit(b:&Board,ps:&Ps,w:&mut WaveField) {
+    DELTA.with(|cell| {
+        let mut d=cell.borrow_mut();
+        let params=(ps.xray_own.to_bits(),ps.xray_enemy.to_bits());
+        let mut changed=0u64;
+        for s in 0..64 { if d.sq[s]!=b.sq[s] {changed|=1u64<<s;} }
+        let reset=!d.valid || d.params!=params;
+        for s in 0..64 {
+            if reset || d.pin[s]!=w.pin[s] || changed & dependencies(s,b.sq[s]) != 0 {
+                d.events[s].clear();
+                emit_source(b,ps,&mut d.events[s],s,w.pin[s]);
+            }
+            for &event in &d.events[s] {
+                match event {
+                    Event::Add(c,t,k,v)=>w.add(c as usize,t as usize,k,v),
+                    Event::Charge(t,v)=>w.charge(t as usize,v),
+                    Event::Shield(t)=>w.shield(t as usize),
+                }
+            }
+        }
+        d.sq=b.sq; d.pin=w.pin; d.params=params; d.valid=true;
+    });
+}
+
+fn emit_source(b: &Board, ps: &Ps, w: &mut impl WaveSink, s: usize, pn: u8) {
             let p = b.sq[s];
             if p == 0 {
                 return;
@@ -238,21 +293,21 @@ fn emit_source(b: &Board, ps: &Ps, w: &mut WaveField, s: usize) {
             let sg = p.signum();
             let t = p.abs();
             let ti = (t - 1) as usize;
-            w.charge[s] = sg as f32 * MASS[ti];
+            w.charge(s, sg as f32 * MASS[ti]);
             let a = AMP[ti];
             let f = file_of(s);
             let r = rank_of(s);
-            let pn = w.pin[s];
+
             if t == PAWN {
                 let nr = r + sg;
                 for df in [-1i8, 1i8] {
                     let nf = f + df;
                     if inside(nf, nr) {
                         let to = sq_of(nf, nr);
-                        w.raw_hits[c][to] += 1;
+                        w.add(c, to, WaveKind::raw_hits, (1) as f32);
                         if pn == 0 || line_id(df, sg) == pn {
-                            w.amp[c][to] += a;
-                            w.hits[c][to] += 1;
+                            w.add(c, to, WaveKind::amp, (a) as f32);
+                            w.add(c, to, WaveKind::hits, (1) as f32);
                         }
                     }
                 }
@@ -264,14 +319,14 @@ fn emit_source(b: &Board, ps: &Ps, w: &mut WaveField, s: usize) {
                         continue;
                     };
                     let to = first as usize;
-                    w.raw_hits[c][to] += 1;
+                    w.add(c, to, WaveKind::raw_hits, (1) as f32);
                     if t == KNIGHT && pn != 0 {
                         continue; // связанный конь не излучает
                     }
-                    w.amp[c][to] += a;
-                    w.hits[c][to] += 1;
+                    w.add(c, to, WaveKind::amp, (a) as f32);
+                    w.add(c, to, WaveKind::hits, (1) as f32);
                     if t == KNIGHT && b.sq[to].signum() != sg {
-                        w.mobility[c] += 4.0;
+                        w.add(c, 0, WaveKind::mobility, 4.0);
                     }
                 }
             } else {
@@ -297,22 +352,22 @@ fn emit_source(b: &Board, ps: &Ps, w: &mut WaveField, s: usize) {
                         let q = b.sq[to];
                         if allowed {
                             if direct {
-                                w.amp[c][to] += a * DAMP[d];
-                                w.hits[c][to] += 1;
+                                w.add(c, to, WaveKind::amp, (a * DAMP[d]) as f32);
+                                w.add(c, to, WaveKind::hits, (1) as f32);
                                 if q.signum() != sg {
-                                    w.mobility[c] += mw;
+                                    w.add(c, 0, WaveKind::mobility, mw);
                                 }
                             } else {
-                                w.latent[c][to] += a * atten * DAMP[d];
+                                w.add(c, to, WaveKind::latent, (a * atten * DAMP[d]) as f32);
                             }
                         }
                         if direct {
-                            w.raw_hits[c][to] += 1;
+                            w.add(c, to, WaveKind::raw_hits, (1) as f32);
                         }
                         if direct && q == -sg * KING {
                             for (k, &behind) in ray.iter().enumerate().skip(d + 1) {
                                 let shadow = behind as usize;
-                                w.king_shadow[c][shadow] += a * DAMP[k.min(7)];
+                                w.add(c, shadow, WaveKind::king_shadow, (a * DAMP[k.min(7)]) as f32);
                                 if b.sq[shadow] != 0 {
                                     break;
                                 }
@@ -334,7 +389,7 @@ fn emit_source(b: &Board, ps: &Ps, w: &mut WaveField, s: usize) {
                                     let behind = (q.abs() - 1) as usize;
                                     let ahead = (b.sq[front].abs() - 1) as usize;
                                     if allowed && (q.abs() == KING || MASS[behind] > MASS[ahead]) {
-                                        w.shield |= 1u64 << front;
+                                        w.shield(front);
                                     }
                                 }
                                 first_enemy = if atten == 1.0 || first_enemy.is_none() {
