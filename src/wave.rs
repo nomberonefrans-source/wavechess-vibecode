@@ -565,6 +565,8 @@ fn flow(
     mut balance: f32,
 ) -> f32 {
     let mut next_wave = incident(&b, to, side);
+    #[cfg(feature = "lazy")]
+    if next_wave.is_none() { return balance.max(0.0); }
     // A look-ahead already computed on the exact same board can be reused
     // on the following iteration, including a known absence of attackers.
     let mut cached_response: Option<Option<Transfer>> = None;
@@ -572,6 +574,13 @@ fn flow(
     for _ in 0..64 {
         let Some(t) = next_wave else { break };
         let reward = target + t.promotion;
+        // A legal king capture cannot be followed by a legal capture of
+        // that king. Its transfer has already checked destination safety.
+        #[cfg(feature = "lazy")]
+        if t.mass == KING_ATTACK_MASS {
+            balance += if side == initiator { reward } else { -reward };
+            break;
+        }
         let response = cached_response.take().unwrap_or_else(|| incident(&t.board, to, -side));
         if let Some(answer) = response {
             if t.mass > reward {
