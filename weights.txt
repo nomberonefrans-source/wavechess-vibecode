@@ -1,2 +1,27 @@
 # Веса, выигравшие контрольный матч (пишет tests/tune.py). Формат: Имя = значение.
 # Пока строк нет, действуют значения по умолчанию из src/params.rs и src/settings.rs.
+Control = 13.78
+King = 8.45
+Mob = 1.31
+XrayOwn = 0.6878
+XrayEnemy = 0.3803
+Flight = 30.21
+Pin = 17.06
+Resonance = 5.919
+Edge = 13.65
+KProx = 7.215
+Box = 4.779
+Region = 4.46
+ReplyTau = 78.5
+RiskTau = 72.87
+Counter1 = 0.1885
+Counter2 = 0.3164
+Relief = 27.04
+Cohesion = 8.351
+Transport = 0.8029
+KingShelter = 86.7
+KingActivity = 20.55
+Spectral = 15.08
+Chain Weight = 79
+Reflect = 0.4531
+ReflectTau = 6.004
