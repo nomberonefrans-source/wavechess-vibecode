@@ -246,7 +246,7 @@ struct DeltaState { sq:[i8;64], pin:[u8;64], params:(u32,u32), events:[Vec<Event
 #[cfg(feature = "delta")]
 thread_local! { static DELTA: std::cell::RefCell<DeltaState> = std::cell::RefCell::new(DeltaState { sq:[0;64],pin:[0;64],params:(0,0),events:std::array::from_fn(|_|Vec::new()),valid:false }); }
 #[cfg(feature = "delta")]
-fn dependencies(s:usize,p:i8)->u64 {
+fn build_dependencies(s:usize,p:i8)->u64 {
     let mut mask=1u64<<s;
     match p.abs() {
         KNIGHT => for path in &JUMPS[s] { if let Some(&to)=path.squares().first(){mask|=1u64<<to;} },
@@ -258,6 +258,11 @@ fn dependencies(s:usize,p:i8)->u64 {
         _=>{}
     }
     mask
+}
+#[cfg(feature = "delta")]
+fn dependencies(s:usize,p:i8)->u64 {
+    static MASKS: OnceLock<[[u64;64];7]> = OnceLock::new();
+    MASKS.get_or_init(|| std::array::from_fn(|p| std::array::from_fn(|s| build_dependencies(s,p as i8))))[p.abs() as usize][s]
 }
 #[cfg(feature = "delta")]
 fn delta_emit(b:&Board,ps:&Ps,w:&mut WaveField) {
@@ -489,6 +494,11 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
         // Одинаковый порядок при зеркальном отражении с заменой цветов.
         (mass as u16, if side > 0 { from } else { from ^ 56 })
     };
+    if count == 0 { return None; }
+    if count == 1 {
+        let t = transfer(b, sources[0] as usize, to, side);
+        return (!t.board.attacked(t.board.ksq[own] as usize, -side)).then_some(t);
+    }
     let mut keys = [(0u16, 0u8); 32];
     for i in 0..count { keys[i] = order(sources[i]); }
     for i in 0..count {
@@ -564,10 +574,6 @@ pub fn exchange(w: &WaveField, att: usize, def: usize, s: usize, m: f32) -> f32 
 pub(crate) fn capture_flow_on(b: &Board, square: usize) -> f32 {
     let victim = b.sq[square];
     if victim.signum() != -b.side || victim.abs() == KING {
-        return 0.0;
-    }
-    #[cfg(feature = "lazy")]
-    if !b.attacked(square, b.side) {
         return 0.0;
     }
     flow(
