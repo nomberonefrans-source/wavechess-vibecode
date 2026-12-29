@@ -65,6 +65,9 @@ params! {
     // ---- осевшая волна (угрозы)
     counter1:   "Counter1" => 0.10,  // доля лучшей встречной угрозы
     counter2:   "Counter2" => 0.25,  // доля второй по силе встречной угрозы (вилка)
+    // ---- отражённый фронт: все ответы соперника на корневой ход
+    reflect:       "Reflect"      => 0.5, // доля найденного провала, снимаемая с хода; 0 — выключено
+    reflect_tau:   "ReflectTau"   => 10.0, // мягкость выбора сильнейшего ответа, сотые пешки
     // ---- общие потенциалы поля и перенос заряда
     relief:        "Relief"       => 16.0,
     cohesion:      "Cohesion"     => 8.0,
@@ -107,7 +110,8 @@ fn valid_value(name: &str, v: f32) -> bool {
         "Resonance" => v <= 50.0,
         "Particles" => (1.0..=64.0).contains(&v) && v.fract() == 0.0,
         "ReplyTau" => (1.0..=1000.0).contains(&v),
-        "XrayOwn" | "XrayEnemy" | "Counter1" | "Counter2" => v <= 1.0,
+        "XrayOwn" | "XrayEnemy" | "Counter1" | "Counter2" | "Reflect" => v <= 1.0,
+        "ReflectTau" => (1.0..=1000.0).contains(&v),
         "MateBonus" => v <= 10000.0,
         "Crush" => v <= 20.0,
         "Spectral" => v <= 50.0,

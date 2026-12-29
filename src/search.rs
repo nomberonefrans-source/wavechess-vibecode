@@ -531,6 +531,8 @@ pub struct Searcher {
     report: Report,
     pub report_variants: usize,
     parameter_revision: u64,
+    /// Провал каждого корневого хода под ответом соперника (по номеру группы).
+    front: Vec<i32>,
 }
 
 impl Searcher {
@@ -552,6 +554,7 @@ impl Searcher {
             report: Report::Quiet,
             report_variants: usize::MAX,
             parameter_revision: crate::params::revision(),
+            front: Vec::new(),
         }
     }
 
@@ -963,6 +966,38 @@ impl Searcher {
         ((low as f32 - tau * mean.ln()).round() as i32).min(value)
     }
 
+    /// Отражённый фронт: волна проходит через *все* ответы соперника, включая
+    /// тихие, и мягкий максимум не даёт сильнейшему раствориться в среднем.
+    /// `b` — позиция после нашего хода, результат — с нашей точки зрения.
+    fn reflect(&self, b: &Board, game: &[u64], tau: f32) -> i32 {
+        let replies = b.legal_moves();
+        let mut seen = [0i32; 256];
+        let n = replies.n.min(seen.len());
+        for (slot, &mv) in seen.iter_mut().zip(&replies.m[..n]) {
+            let next = b.make(mv);
+            let value = self.settle(&next);
+            *slot = if value == MATE {
+                -20000
+            } else if value == LOCAL_DRAW
+                || next.halfmove >= 100
+                || game.iter().filter(|&&h| h == next.hash).count() >= 2
+            {
+                0
+            } else {
+                -value.clamp(-20000, 20000)
+            };
+        }
+        let Some(&low) = seen[..n].iter().min() else {
+            return 0;
+        };
+        let mean = seen[..n]
+            .iter()
+            .map(|&x| ((low - x) as f32 / tau).exp())
+            .sum::<f32>()
+            / n as f32;
+        (low as f32 - tau * mean.ln()).round() as i32
+    }
+
     /// Первые ответы — ограниченная суперпозиция локальных волн. Амплитуды
     /// заданы энергией текущей позиции; обратной минимизации по потомкам нет.
     fn branch(&self, c: &Chain, game: &[u64], k: usize, tau: f32) -> Option<Vec<Chain>> {
@@ -1150,11 +1185,18 @@ impl Searcher {
             if group.count == 0 {
                 continue;
             }
-            let score = if tau > 0.0 && chains[group.rep].s0.abs() < MATE_BOUND {
+            let mut score = if tau > 0.0 && chains[group.rep].s0.abs() < MATE_BOUND {
                 group.floor as f64 - tau * (group.risk.ln() - group.mass.ln())
             } else {
                 group.weighted / group.mass - 0.5 * (group.risk / group.mass).sqrt()
             };
+            let root = &chains[group.rep];
+            if let Some(&front) = self.front.get(root.grp) {
+                if score.abs() < MATE_BOUND as f64 && root.s0.abs() < MATE_BOUND {
+                    let drop = (root.s0 as f64 - front as f64).max(0.0);
+                    score = (score - Ps::load().reflect as f64 * drop).max(-20000.0);
+                }
+            }
             ranked.push((score.round() as i32, group.rep));
         }
         let order = |a: &(i32, usize), b: &(i32, usize)| {
@@ -1364,6 +1406,22 @@ impl Searcher {
             return result;
         }
         let root_complete = cands.iter().all(|c| c.is_some());
+        let ps = Ps::load();
+        self.front.clear();
+        if ps.reflect > 0.0 && self.cfg.threat_pct > 0 {
+            // `chains` ещё не отсортированы: номер элемента равен номеру группы.
+            let front = par_map(chains.len(), threads, |i| {
+                let c = &chains[i];
+                // Оборванный дедлайном обход поощрял бы непроверенные ходы,
+                // поэтому фронт считается целиком: это порядка тысячи оценок.
+                if c.done.is_some() {
+                    c.s0
+                } else {
+                    self.reflect(&c.board, &game, ps.reflect_tau.clamp(1.0, 1000.0))
+                }
+            });
+            self.front = front;
+        }
         if root_complete && !root.in_check() {
             self.focus(&mut chains, hint);
         }

@@ -18,6 +18,8 @@ def opening(seed, plies=6):
     while True:
         board = chess.Board()
         for _ in range(plies):
+            if board.is_game_over():
+                break
             quiet = [m for m in board.legal_moves
                      if not board.is_capture(m) and not board.attackers(not board.turn, m.to_square)]
             board.push(rng.choice(quiet or list(board.legal_moves)))

@@ -27,7 +27,7 @@ SPACE = {
     'RiskTau': (30, 0, 600), 'Counter1': (0.05, 0, 1), 'Counter2': (0.07, 0, 1),
     'Relief': (4, 0, 80), 'Cohesion': (2.5, 0, 50), 'Transport': (0.25, 0, 5),
     'KingShelter': (20, 0, 300), 'KingActivity': (8, 0, 150), 'Spectral': (4, 0, 50),
-    'Chain Weight': (10, 0, 100),
+    'Chain Weight': (10, 0, 100), 'Reflect': (0.12, 0, 1), 'ReflectTau': (6, 1, 200),
 }
 
 
