@@ -1,0 +1,49 @@
+name: Core Next method screening
+on:
+  push:
+    branches: [experiment/core-next-methods]
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [full-probe, single-probe, combined, placebo]
+        budget: [nodes, time]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo test --features core
+          cargo build --release --features core
+          cp target/release/wavechess /tmp/candidate
+          git worktree add --detach /tmp/base d535fb9d3ac050a1e94f025771a66860ce8d9ff7
+          cd /tmp/base
+          cargo build --release --features core
+          cp target/release/wavechess /tmp/baseline
+      - run: |
+          python -m pip install python-chess
+          case "${{ matrix.method }}" in
+            full-probe) flags="WAVE_FULL_PROBE=1";;
+            single-probe) flags="WAVE_SINGLE_PROBE=1";;
+            combined) flags="WAVE_FULL_PROBE=1 WAVE_SINGLE_PROBE=1";;
+            placebo) flags="";;
+          esac
+          printf '#!/bin/sh\nexec env -u WAVE_FULL_PROBE -u WAVE_SINGLE_PROBE %s /tmp/candidate "$@"\n' "$flags" > /tmp/variant
+          chmod +x /tmp/variant
+          mkdir -p results
+          if [ "${{ matrix.budget }}" = nodes ]; then
+            budget="--nodes 4096"
+          else
+            budget="--movetime-ms 60"
+          fi
+          python tests/asa_duel.py --a /tmp/variant --b /tmp/baseline --pairs 100 --workers 1 --seed 62031 $budget --output results/match
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: method-${{ matrix.method }}-${{ matrix.budget }}
+          path: results/
