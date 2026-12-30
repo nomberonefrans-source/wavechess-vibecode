@@ -1236,6 +1236,8 @@ impl Searcher {
         }
         let peak = ranked[0].score;
         let keep = self.cfg.wave_width;
+        let mut rank_by_group=vec![usize::MAX;chains.iter().map(|c|c.grp).max().unwrap_or(0)+1];
+        for (rank,line) in ranked.iter().enumerate(){if let Some(c)=chains.iter().find(|c|c.mv==line.pv[0]){rank_by_group[c.grp]=rank;}}
         for c in chains {
             let rank = ranked
                 .iter()
