@@ -745,13 +745,16 @@ impl Searcher {
             return vec![None];
         }
         let candidates = crate::policy::transitions(b, game, chain);
-        par_map(candidates.len(), threads, |i| {
+        let root_trace = chain.is_empty() && crate::trace::enabled();
+        if root_trace { for (i,t) in candidates.iter().enumerate() { crate::trace::event(format_args!("root_candidate\t{}\t{}\t{}\t{}",i+1,t.mv.to_uci(),t.preference,t.check)); } }
+        let results = par_map(candidates.len(), threads, |i| {
             if interruptible && self.stop_now() {
                 return None;
             }
             let transition = &candidates[i];
             let mv = transition.mv;
             let nb = &transition.board;
+            if root_trace { crate::trace::event(format_args!("root_begin\t{}\t{}",mv.to_uci(),self.counter.values().0)); }
             let observation = self.settle_position(nb, chain.is_empty().then_some(game));
             let local = observation.value;
             Some(match self.rule_outcome(nb, local, game, chain) {
@@ -803,7 +806,16 @@ impl Searcher {
                     }
                 }
             })
-        })
+        });
+        if root_trace {
+            for (t,r) in candidates.iter().zip(results.iter()) {
+                match r {
+                    Some(c) => crate::trace::event(format_args!("root_scored\t{}\t{}\t{}\t{}",t.mv.to_uci(),c.val,c.optimism,c.term)),
+                    None => crate::trace::event(format_args!("root_unfinished\t{}",t.mv.to_uci())),
+                }
+            }
+        }
+        results
     }
 
     fn apply_pick(&self, c: &Chain, cand: &Cand, certainty: f32) -> Chain {
