@@ -1460,6 +1460,15 @@ impl Searcher {
             if self.stop_now() {
                 break;
             }
+            if depth >= 5 && (depth as u32 - 1).is_power_of_two() {
+                let ranked = self.make_lines(&chains, usize::MAX, depth, hint);
+                let active: Vec<_> = ranked.iter().filter(|l| chains.iter().any(|c| c.active && c.mv == l.pv[0])).collect();
+                let keep = (active.len() + 1) / 2;
+                let survivors: Vec<Move> = active.iter().take(keep).map(|l| l.pv[0]).collect();
+                for c in &mut chains {
+                    if c.active && !survivors.contains(&c.mv) { c.active = false; }
+                }
+            }
             let ps = Ps::load();
             let rk = (ps.reply_k as usize).clamp(1, 8);
             let tau = ps.reply_tau.clamp(1.0, 1000.0);
