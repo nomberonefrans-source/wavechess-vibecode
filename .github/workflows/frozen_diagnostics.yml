@@ -13,8 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        opponent: [asa, early_core]
+        opponent: [v4, v5_dec28, gnuchess]
         budget: [time, nodes]
+        exclude:
+          - opponent: gnuchess
+            budget: nodes
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,8 +32,9 @@ jobs:
           mkdir -p results
           git worktree add --detach ../current 2f9bf4b82c5b4234d7579d70c7683530a29f7fa1
           case "${{ matrix.opponent }}" in
-            asa) ref=8a4f32e9c87c4fae132ee86cc6c9b04b35c565de ;;
-            early_core) ref=f5ddbed236c97bf65704de9effc92a6137116c99 ;;
+            v4) ref=2ef0e4b32a5264d06b87ae71e5ffa6369d22473c ;;
+            v5_dec28) ref=7a22c2aea3e5e2a017e8fdc77d7860e3cc5b62a5 ;;
+            gnuchess) ref=7a22c2aea3e5e2a017e8fdc77d7860e3cc5b62a5 ;;
           esac
           git worktree add --detach ../opponent "$ref"
           cargo build --release --locked --manifest-path ../current/Cargo.toml --features core
@@ -38,11 +42,16 @@ jobs:
           sha256sum ../current/target/release/wavechess ../opponent/target/release/wavechess | tee results/binaries.txt
           printf '%s\n' "$ref" > results/opponent.txt
           lscpu > results/cpu.txt
+      - name: Install GNU Chess
+        if: matrix.opponent == 'gnuchess'
+        run: sudo apt-get update -qq && sudo apt-get install -y gnuchess
       - name: Paired baseline match
         run: |
           set -o pipefail
-          if [ "${{ matrix.budget }}" = nodes ]; then args="--nodes 4096"; else args="--movetime-ms 40"; fi
-          /usr/bin/time -v -o results/resources.txt python tests/asa_duel.py --a ../current/target/release/wavechess --b ../opponent/target/release/wavechess --pairs 25 --workers 1 --seed 62030 $args --output results/match.json | tee results/match.log
+          if [ "${{ matrix.budget }}" = nodes ]; then args="--nodes 1024"; else args="--movetime-ms 60"; fi
+          opponent=../opponent/target/release/wavechess
+          if [ "${{ matrix.opponent }}" = gnuchess ]; then opponent="/usr/games/gnuchess --uci"; args="$args --b-depth 3"; fi
+          /usr/bin/time -v -o results/resources.txt python tests/asa_duel.py --a ../current/target/release/wavechess --b "$opponent" --pairs 25 --workers 1 --seed 62030 $args --output results/match.json | tee results/match.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
