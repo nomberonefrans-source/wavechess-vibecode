@@ -1,8 +1,8 @@
-mod chess960;
 //! WaveChess — шахматный движок на волновой математике.
 //! Без битбордов, поле волн, правила из геометрии, поиск цепочек ходов.
 
 mod board;
+mod chess960;
 mod cache;
 mod checks;
 mod console;
