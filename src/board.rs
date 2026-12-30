@@ -144,6 +144,8 @@ impl MoveList {
 pub struct Board {
     pub sq: [i8; 64],
     pub side: i8,   // 1 — ход белых, -1 — ход чёрных
+    pub chess960: bool,
+    pub castle_rooks: [u8;4],
     pub castle: u8, // биты: 1 — O-O белых, 2 — O-O-O белых, 4 — O-O чёрных, 8 — O-O-O чёрных
     pub ep: i8,     // клетка взятия на проходе или -1
     pub halfmove: u16,
@@ -190,6 +192,10 @@ impl Board {
     }
 
     pub fn from_fen(fen: &str) -> Result<Board, String> {
+        Self::from_fen_variant(fen, false)
+    }
+
+    pub fn from_fen_variant(fen: &str, chess960: bool) -> Result<Board,String> {
         let parts: Vec<&str> = fen.split_whitespace().collect();
         if parts.len() < 4 {
             return Err("FEN: слишком мало полей".to_string());
@@ -197,6 +203,8 @@ impl Board {
         let mut b = Board {
             sq: [0; 64],
             side: 1,
+            chess960: false,
+            castle_rooks: [7,0,63,56],
             castle: 0,
             ep: -1,
             halfmove: 0,
@@ -263,6 +271,11 @@ impl Board {
             b.fullmove = parts[5].parse::<u16>().unwrap_or(1);
         }
         b.finalize()?;
+        if chess960 || parts[2].chars().any(|c| matches!(c,'A'..='H'|'a'..='h')) {
+            b.chess960=true;
+            (b.castle,b.castle_rooks)=crate::chess960::rights(&b,parts[2])?;
+            b.hash=b.compute_hash();
+        }
         Ok(b)
     }
 
@@ -315,6 +328,8 @@ impl Board {
         s.push(' ');
         if self.castle == 0 {
             s.push('-');
+        } else if self.chess960 {
+            for i in 0..4 { if self.castle & (1<<i)!=0 { s.push((if i<2 {b'A'} else {b'a'} + self.castle_rooks[i]%8) as char); } }
         } else {
             if self.castle & 1 != 0 {
                 s.push('K');
@@ -350,7 +365,7 @@ impl Board {
         if self.side == -1 {
             h ^= KEYS[768];
         }
-        h ^= KEYS[769 + (self.castle as usize)];
+        h ^= KEYS[769 + (self.castle as usize)] ^ crate::chess960::hash(self);
         if let Some(file) = self.legal_ep_file() {
             h ^= KEYS[785 + file];
         }
@@ -603,6 +618,7 @@ impl Board {
     }
 
     fn gen_castles(&self, list: &mut MoveList) {
+        if self.chess960 { crate::chess960::generate(self,list); return; }
         let us = self.side;
         let them = -us;
         let (rb, kbit, qbit): (usize, u8, u8) = if us == 1 { (0, 1, 2) } else { (56, 4, 8) };
@@ -639,6 +655,7 @@ impl Board {
     /// Применяет ход и возвращает новую позицию (доска мала, копирование дёшево).
     /// Отпечаток позиции обновляется только по изменённым клеткам (xor), без пересчёта всей доски.
     pub fn make(&self, m: Move) -> Board {
+        if self.chess960 && matches!(m.flag, FLAG_CASTLE_K|FLAG_CASTLE_Q) {return crate::chess960::apply(self,m);}
         let mut b = *self;
         let from = m.from as usize;
         let to = m.to as usize;
@@ -685,7 +702,11 @@ impl Board {
         if piece.abs() == KING {
             b.ksq[self.side_idx()] = to as u8;
         }
-        b.castle &= !(castle_mask(from) | castle_mask(to));
+        if self.chess960 {
+            if piece.abs()==KING {b.castle &= !(3 << (2*self.side_idx()));}
+            for i in 0..4 {if from==self.castle_rooks[i] as usize || to==self.castle_rooks[i] as usize {b.castle &= !(1<<i);}}
+            h ^= crate::chess960::hash(self) ^ crate::chess960::hash(&b);
+        } else { b.castle &= !(castle_mask(from) | castle_mask(to)); }
         if piece.abs() == PAWN || captured != 0 || m.flag == FLAG_EP {
             b.halfmove = 0;
         } else {
@@ -755,6 +776,7 @@ impl Board {
         }
         b.side = -self.side;
         b.castle = ((self.castle & 3) << 2) | ((self.castle >> 2) & 3);
+        b.castle_rooks=[self.castle_rooks[2]^56,self.castle_rooks[3]^56,self.castle_rooks[0]^56,self.castle_rooks[1]^56];
         if self.ep >= 0 {
             let e = self.ep as usize;
             b.ep = sq_of(file_of(e), 7 - rank_of(e)) as i8;
