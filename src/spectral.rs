@@ -49,6 +49,7 @@ pub fn support(control: [f32; 64], charge: &[f32; 64]) -> f32 {
     let mut sum = 0.0;
     let mut mass = 0.0;
     for s in 0..64 {
+        if charge[s] == 0.0 { continue; }
         let density = charge[s].abs().sqrt();
         sum += density * smooth[s];
         mass += density;
