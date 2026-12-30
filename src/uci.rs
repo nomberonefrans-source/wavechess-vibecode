@@ -50,6 +50,7 @@ struct Settings {
     limit_strength: bool,
     elo: i32,
     analyse: bool,
+    chess960: bool,
 }
 
 impl Settings {
@@ -60,6 +61,7 @@ impl Settings {
             limit_strength: false,
             elo: ELO_DEFAULT,
             analyse: false,
+            chess960: false,
         }
     }
 }
@@ -127,6 +129,7 @@ fn print_options(chain: i64) {
         "option name UCI_Elo type spin default {} min {} max {}",
         ELO_DEFAULT, ELO_MIN, ELO_MAX
     ));
+    out("option name UCI_Chess960 type check default false");
     out("option name UCI_AnalyseMode type check default false");
     for (name, value) in crate::params::values() {
         out(&format!(
@@ -138,6 +141,7 @@ fn print_options(chain: i64) {
 
 fn apply_option(name: &str, value: &str, st: &mut Settings, eng: &mut Engine) {
     match name.trim().to_lowercase().as_str() {
+        "uci_chess960" => { st.chess960 = value.trim().eq_ignore_ascii_case("true"); }
         "wave width" | "opening variety" | "random seed" => {
             if let Ok(v) = value.trim().parse::<i64>() {
                 let mut c = eng.config();
@@ -383,11 +387,11 @@ pub fn run() {
                         moves.push(t.to_string());
                     }
                 }
-                let can_extend = fen == start_fen
+                let can_extend = eng.board.chess960 == st.chess960 && fen == start_fen
                     && moves.len() >= played.len()
                     && moves[..played.len()] == played[..];
                 if !can_extend {
-                    match Board::from_fen(&fen) {
+                    match Board::from_fen_variant(&fen, st.chess960) {
                         Ok(b) => {
                             eng.sync_board(b, engine_side);
                             start_fen = fen.clone();
