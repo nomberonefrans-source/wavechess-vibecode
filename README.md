@@ -1,3 +1,22 @@
+# WaveChess — ASA — контрольная версия
+
+Исходный контрольный коммит `8a4f32e9c87c4fae132ee86cc6c9b04b35c565de`. [Тест ASA](https://github.com/nomberonefrans-source/wavechess-vibecode/actions/runs/52610883697): +85 Elo относительно собственного baseline, 100 партий, 55/14/31, CI95 +25.7…+149.8. Не путать с Core против ASA.
+
+## Навигация по экспериментам
+
+| Приоритет | Ветка | Назначение |
+|---|---|---|
+| 1 | [Core](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/experiment/sol62-cheap-nodes) | Активная разработка, снижение стоимости узла |
+| 2 | [ASA](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/experiment/sol62-asa) | Контрольная версия; исходный SHA 8a4f32e9 |
+| — | [trash](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/trash) | Снимки завершённых экспериментов |
+| — | [V5](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/wavechess-5) | Отдельная основная версия |
+
+[GitHub Actions](https://github.com/nomberonefrans-source/wavechess-vibecode/actions)
+
+---
+
+## Исходная документация
+
 # WaveChess 5
 
 Ветка `wavechess-5`: резонанс волн, проверка форсированных импульсов на своей фазе,
@@ -219,3 +238,4 @@ python tests/validate_match.py ladder.json versions.json
 Замеры повторной позиции с прогретым хэшем показывают верхнюю границу пользы
 повторного использования; это не оценка Elo. Для более серьёзной рейтинговой
 оценки нужны значительно больше независимых дебютов и более длинный контроль.
+
