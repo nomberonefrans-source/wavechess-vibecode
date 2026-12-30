@@ -1,0 +1,50 @@
+name: Frozen Core diagnostics
+on:
+  push:
+    branches: [diagnostics/core-baseline]
+    paths: ['.github/workflows/frozen_diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        opponent: [asa, early_core]
+        budget: [time, nodes]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r tests/requirements.txt
+      - name: Build frozen sources
+        run: |
+          mkdir -p results
+          git worktree add --detach ../current 2f9bf4b82c5b4234d7579d70c7683530a29f7fa1
+          case "${{ matrix.opponent }}" in
+            asa) ref=8a4f32e9c87c4fae132ee86cc6c9b04b35c565de ;;
+            early_core) ref=f5ddbed236c97bf65704de9effc92a6137116c99 ;;
+          esac
+          git worktree add --detach ../opponent "$ref"
+          cargo build --release --locked --manifest-path ../current/Cargo.toml --features core
+          cargo build --release --locked --manifest-path ../opponent/Cargo.toml
+          sha256sum ../current/target/release/wavechess ../opponent/target/release/wavechess | tee results/binaries.txt
+          printf '%s\n' "$ref" > results/opponent.txt
+          lscpu > results/cpu.txt
+      - name: Paired baseline match
+        run: |
+          set -o pipefail
+          if [ "${{ matrix.budget }}" = nodes ]; then args="--nodes 4096"; else args="--movetime-ms 40"; fi
+          /usr/bin/time -v -o results/resources.txt python tests/asa_duel.py --a ../current/target/release/wavechess --b ../opponent/target/release/wavechess --pairs 25 --workers 1 --seed 62030 $args --output results/match.json | tee results/match.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-${{ matrix.opponent }}-${{ matrix.budget }}
+          path: results/
