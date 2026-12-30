@@ -334,22 +334,45 @@ fn transfer(b: &Board, from: usize, to: usize, side: i8) -> Transfer {
 fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
     let f = file_of(to);
     let r = rank_of(to);
-    let mut sources = [0u8; 32];
-    let mut count = 0usize;
+    let own = if side > 0 { 0 } else { 1 };
+    // Pawn and knight masses are strictly below every sliding source.
+    // Resolve these classes before visiting rays. Preserve mirrored tie order.
     for df in [-1, 1] {
         let (nf, nr) = (f + df, r - side);
-        if inside(nf, nr) && b.sq[sq_of(nf, nr)] == side * PAWN {
-            sources[count] = sq_of(nf, nr) as u8;
-            count += 1;
+        if inside(nf, nr) {
+            let from = sq_of(nf, nr);
+            if b.sq[from] == side * PAWN {
+                let t = transfer(b, from, to, side);
+                if !t.board.attacked(t.board.ksq[own] as usize, -side) {
+                    return Some(t);
+                }
+            }
         }
     }
-    for (table, kind) in [(&JUMPS[to], KNIGHT), (&RAYS[to], KING)] {
-        for path in table {
-            if let Some(&from) = path.squares().first() {
-                if b.sq[from as usize] == side * kind {
-                    sources[count] = from;
-                    count += 1;
-                }
+    let mut knights = [0u8; 8];
+    let mut nk = 0;
+    for path in &JUMPS[to] {
+        if let Some(&from) = path.squares().first() {
+            if b.sq[from as usize] == side * KNIGHT {
+                knights[nk] = from;
+                nk += 1;
+            }
+        }
+    }
+    knights[..nk].sort_unstable_by_key(|&from| if side > 0 { from } else { from ^ 56 });
+    for &from in &knights[..nk] {
+        let t = transfer(b, from as usize, to, side);
+        if !t.board.attacked(t.board.ksq[own] as usize, -side) {
+            return Some(t);
+        }
+    }
+    let mut sources = [0u8; 16];
+    let mut count = 0usize;
+    for path in &RAYS[to] {
+        if let Some(&from) = path.squares().first() {
+            if b.sq[from as usize] == side * KING {
+                sources[count] = from;
+                count += 1;
             }
         }
     }
@@ -370,7 +393,6 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
             }
         }
     }
-    let own = if side > 0 { 0 } else { 1 };
     let order = |from: u8| {
         let p = b.sq[from as usize].abs();
         let mass = if p == KING {
@@ -381,7 +403,7 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
         // Одинаковый порядок при зеркальном отражении с заменой цветов.
         (mass as u16, if side > 0 { from } else { from ^ 56 })
     };
-    let mut keys = [(0u16, 0u8); 32];
+    let mut keys = [(0u16, 0u8); 16];
     for i in 0..count { keys[i] = order(sources[i]); }
     for i in 0..count {
         let mut lightest = i;
