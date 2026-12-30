@@ -847,12 +847,33 @@ impl Searcher {
 
     /// Локальная концентрация распределения: 1 для единственного ответа,
     /// мала при многих почти равных возможных продолжениях.
+    fn experimental_kernel(x: f32) -> f32 {
+        static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        let mode = *MODE.get_or_init(|| std::env::var("WAVE_KERNEL").ok().and_then(|s| s.parse().ok()).unwrap_or(0));
+        let z = (-x).max(0.0);
+        match mode {
+            1 => 1.0 / (1.0 + z),
+            2 => 1.0 / (1.0 + z*z),
+            3 => (-z*z).exp(),
+            4 => (-z.sqrt()).exp(),
+            5 => (1.0-z/4.0).max(0.0),
+            6 => (1.0-z/4.0).max(0.0).powi(2),
+            7 => (1.0+z/2.0).powi(-2),
+            8 => 2.0/(1.0+z.exp()),
+            9 => (1.0+z)*(-z).exp(),
+            10 => 1.0/(1.0+z*z*z),
+            11 => (-z.powf(1.5)).exp(),
+            12 => (1.0+z/4.0).powi(-4),
+            _ => x.exp(),
+        }
+    }
+
     fn concentration(cs: &[Cand], tau: f32) -> f32 {
         let peak = cs.iter().map(|c| c.val).max().unwrap_or(0);
         let mut sum = 0.0;
         let mut sq = 0.0;
         for c in cs {
-            let p = ((c.val - peak) as f32 / tau).exp();
+            let p = Self::experimental_kernel((c.val - peak) as f32 / tau);
             sum += p;
             sq += p * p;
         }
@@ -1022,7 +1043,7 @@ impl Searcher {
         let certainty = Self::concentration(&cs, tau);
         let mut out = Vec::new();
         for cand in cs.iter().take(k) {
-            let amplitude = ((cand.val - best) as f32 / tau).exp();
+            let amplitude = Self::experimental_kernel((cand.val - best) as f32 / tau);
             if !out.is_empty() && amplitude < 0.02 {
                 break;
             }
