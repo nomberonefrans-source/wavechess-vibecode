@@ -1460,6 +1460,20 @@ impl Searcher {
             if self.stop_now() {
                 break;
             }
+            let ranked = self.make_lines(&chains, usize::MAX, depth, hint);
+            let mut intervals: Vec<(usize, f64, f64)> = ranked.iter().filter_map(|line| {
+                let c = chains.iter().find(|c| c.mv == line.pv[0] && c.active)?;
+                let radius = 120.0 * (1.0 - line.confidence.clamp(0.0, 1.0) as f64)
+                    + 80.0 / (line.depth.max(1) as f64).sqrt();
+                Some((c.grp, line.score as f64 - radius, line.score as f64 + radius))
+            }).collect();
+            if let Some(&(leader, _, _)) = intervals.iter().max_by(|a,b| a.1.total_cmp(&b.1)) {
+                intervals.sort_by(|a,b| (b.0 == leader).cmp(&(a.0 == leader))
+                    .then_with(|| b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+                priority.fill(usize::MAX);
+                for (rank, &(grp, _, _)) in intervals.iter().enumerate() { priority[grp] = rank; }
+                chains.sort_by_key(|c| priority[c.grp]);
+            }
             let ps = Ps::load();
             let rk = (ps.reply_k as usize).clamp(1, 8);
             let tau = ps.reply_tau.clamp(1.0, 1000.0);
