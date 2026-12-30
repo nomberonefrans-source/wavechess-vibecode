@@ -1,0 +1,78 @@
+name: Phase consistency comparison
+on:
+  push:
+    branches: [experiment/core-phase-consistency]
+    paths: ['.github/workflows/full_node_scaling.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scaling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [core, atomic, all-roots]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-dependencies
+          run-id: 52725048851
+          github-token: ${{ github.token }}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          python -m pip install python-chess
+          case "${{ matrix.variant }}" in
+            core) git checkout --detach 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490 ;;
+            atomic) git checkout --detach cd237278775ea0ca37f378c1c681fdfcaf2c6710 ;;
+            all-roots) git checkout --detach cf68d7fb34fa9904cd391048c4fad405b559ddff ;;
+          esac
+          cargo test --release --locked --features core
+          cargo build --release --locked --features core
+      - run: |
+          python - <<'PY'
+          import chess,chess.engine,json,time,statistics
+          variant='${{ matrix.variant }}'
+          rows=json.load(open('dependencies.json'))
+          budgets=[256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144]
+          result=[]
+          with chess.engine.SimpleEngine.popen_uci('target/release/wavechess') as e, chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish') as sf:
+              e.configure({'Threads':1,'Hash':0,'Opening Variety':0,'Move Overhead':0})
+              sf.configure({'Threads':1,'Hash':32})
+              if variant=='chain0': e.configure({'Chain Weight':0})
+              if variant=='chain40': e.configure({'Chain Weight':40})
+              if variant=='chain79-wide': e.configure({'Chain Weight':79,'W:ReplyK':'6','W:Particles':'24'})
+              for r in rows:
+                  b=chess.Board(r['fen']); out=[]; moves={}
+                  for n in budgets:
+                      t=time.perf_counter()
+                      x=e.analyse(b,chess.engine.Limit(nodes=n),game=object())
+                      elapsed=time.perf_counter()-t
+                      m=x['pv'][0]; moves[m.uci()]=m
+                      out.append({'budget':n,'move':m.uci(),'score':x['score'].pov(b.turn).score(mate_score=30000),'nodes':x.get('nodes',0),'depth':x.get('depth',0),'seconds':elapsed,'pv':[v.uci() for v in x['pv']]})
+                  oracle=sf.analyse(b,chess.engine.Limit(nodes=200000),game=object())
+                  best=oracle['pv'][0]; moves[best.uci()]=best
+                  values={}
+                  for k,m in moves.items():
+                      x=sf.analyse(b,chess.engine.Limit(nodes=200000),root_moves=[m],game=object())
+                      values[k]=x['score'].pov(b.turn).score(mate_score=30000)
+                  top=max(values.values())
+                  for x in out: x['regret']=top-values[x['move']]; x['correct']=x['move']==best.uci()
+                  result.append({'fen':r['fen'],'tags':r['tags'],'oracle_best':best.uci(),'oracle_values':values,'runs':out})
+              for i,n in enumerate(budgets):
+                  xs=[r['runs'][i] for r in result]
+                  prev=[r['runs'][i-1] for r in result] if i else xs
+                  print(json.dumps({'variant':variant,'budget':n,'positions':len(xs),'correct':sum(x['correct'] for x in xs),'mean_regret':statistics.mean(x['regret'] for x in xs),'median_regret':statistics.median(x['regret'] for x in xs),'blunders_200':sum(x['regret']>=200 for x in xs),'worsened_100':sum(x['regret']-y['regret']>=100 for x,y in zip(xs,prev)),'median_depth':statistics.median(x['depth'] for x in xs),'median_nodes':statistics.median(x['nodes'] for x in xs),'median_seconds':statistics.median(x['seconds'] for x in xs)}),flush=True)
+          json.dump(result,open('node-scaling.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scaling-${{ matrix.variant }}
+          path: node-scaling.json
