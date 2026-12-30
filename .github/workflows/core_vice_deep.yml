@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490
+          ref: 66f41c24c3bb439c8e5c95a516538a12d1944dc5
       - run: |
           cargo build --release --features core
           sudo apt-get update
@@ -24,8 +24,8 @@ jobs:
           git clone https://github.com/bluefeversoft/vice.git /tmp/vice
           git -C /tmp/vice rev-parse HEAD
           find /tmp/vice/Vice11 -name '*.c'
-          cd "$(dirname "$(find /tmp/vice/Vice11 -iname main.c | head -1)")"
-          gcc -O3 -fcommon *.c -lm -o /tmp/vice-engine
+          cd /tmp/vice/Vice11/src
+          gcc -O3 -fcommon -pthread *.c -lm -o /tmp/vice-engine
       - name: Match and independent audit
         env:
           PAIR: ${{ matrix.pair }}
@@ -36,7 +36,7 @@ jobs:
           logging.basicConfig(filename='audit/uci.log',level=logging.DEBUG)
           pair=int(os.environ['PAIR'])
           N=1048576
-          core=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600)
+          core=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='audit/core-trace.tsv'))
           vice=chess.engine.SimpleEngine.popen_uci('/tmp/vice-engine',timeout=600)
           sf=chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish',timeout=600)
           for e in (core,vice,sf):
@@ -82,6 +82,9 @@ jobs:
                   print('RESULT',pair,color,game.headers['Result'],flush=True)
           for e in (core,vice,sf): e.quit()
           PY
+      - if: always()
+        run: |
+          if [ -f audit/core-trace.tsv ]; then gzip -1 audit/core-trace.tsv; fi
       - if: always()
         uses: actions/upload-artifact@v4
         with:
