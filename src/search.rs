@@ -1195,6 +1195,7 @@ impl Searcher {
             } else {
                 group.weighted / group.mass - 0.5 * (group.risk / group.mass).sqrt()
             };
+            if chains[group.rep].s0.abs()<MATE_BOUND{let mut flips:Vec<f64>=chains.iter().zip(&scores).filter(|(c,&v)|c.grp==chains[group.rep].grp&&v as f64>=score-100.0).map(|(c,_)|c.w).collect();flips.sort_by(|a,b|b.total_cmp(a));let(mut mass,mut count)=(0.0,0);for w in flips{mass+=w;count+=1;if mass>=0.5*group.mass{break;}}if mass>=0.5*group.mass{score-=40.0/count.max(1) as f64;}}
             let root = &chains[group.rep];
             if let Some(&front) = self.front.get(root.grp) {
                 if score.abs() < MATE_BOUND as f64 && root.s0.abs() < MATE_BOUND {
