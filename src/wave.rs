@@ -620,18 +620,6 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
 
     let mut npm = 0.0f32;
     let mut mat = [0.0f32; 2];
-    for s in 0..64usize {
-        let p = b.sq[s].abs();
-        if p >= PAWN && p <= QUEEN {
-            let m = MASS[(p - 1) as usize];
-            mat[if b.sq[s] > 0 { 0 } else { 1 }] += m;
-            if p >= KNIGHT {
-                npm += m;
-            }
-        }
-    }
-    let phase = (npm / 6400.0).min(1.0);
-
     let wk = b.ksq[0] as usize;
     let bk = b.ksq[1] as usize;
 
@@ -639,7 +627,16 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
     let mut support_at = [0.0f32; 64];
     // 1) масса + контроль пространства + давление вокруг королей
     for s in 0..64usize {
-        e.mass += w.charge[s];
+        let charge = w.charge[s];
+        e.mass += charge;
+        let p = b.sq[s].abs();
+        if p >= PAWN && p <= QUEEN {
+            let m = charge.abs();
+            mat[if b.sq[s] > 0 { 0 } else { 1 }] += m;
+            if p >= KNIGHT {
+                npm += m;
+            }
+        }
         let diff =
             sat(w.amp[0][s] + 0.2 * w.latent[0][s]) - sat(w.amp[1][s] + 0.2 * w.latent[1][s]);
         e.control += ps.k_control * (0.4 + t.centre[s]) * diff;
@@ -655,6 +652,8 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         e.king += ps.k_king
             * (white / (1.0 + black) * t.zone[bk][s] - black / (1.0 + white) * t.zone[wk][s]);
     }
+
+    let phase = (npm / 6400.0).min(1.0);
 
     // 1б) «окно побега» короля: волна противника у короля и свободные клетки вокруг него
     let mut freec = [8i32; 2];
