@@ -45,7 +45,7 @@ pub fn diffuse(mut field: [f32; 64]) -> [f32; 64] {
 /// Signed control near material sources, bounded to [-1, 1].
 /// All masses use the same square-root density law; no piece-square table.
 pub fn support(control: [f32; 64], charge: &[f32; 64]) -> f32 {
-    let smooth = diffuse(control);
+    let smooth = experimental_filter(control);
     let mut sum = 0.0;
     let mut mass = 0.0;
     for s in 0..64 {
@@ -103,3 +103,11 @@ mod tests {
         assert_eq!(support(input, &[0.0; 64]), 0.0);
     }
 }
+
+fn neighbors(s:usize)->impl Iterator<Item=usize>{[if s%8>0{Some(s-1)}else{None},if s%8<7{Some(s+1)}else{None},if s>=8{Some(s-8)}else{None},if s<56{Some(s+8)}else{None}].into_iter().flatten()}
+fn jacobi(rhs:&[f32;64],u:&[f32;64])->[f32;64]{std::array::from_fn(|s|{let mut sum=0.0;let mut n=0.0;for t in neighbors(s){sum+=u[t];n+=1.0;}(rhs[s]+0.4*sum)/(1.0+0.4*n)})}
+fn dct_basis()->&'static [[f32;8];8]{static B:std::sync::OnceLock<[[f32;8];8]>=std::sync::OnceLock::new();B.get_or_init(||std::array::from_fn(|k|std::array::from_fn(|i|{let scale=if k==0{(1.0f32/8.0).sqrt()}else{0.5};scale*(std::f32::consts::PI*(i as f32+0.5)*k as f32/8.0).cos()})))}
+
+fn experimental_filter(field:[f32;64])->[f32;64]{let mut u=field;
+    for axis in 0..2 { for line in 0..8 {let idx=|i:usize|if axis==0{line*8+i}else{i*8+line};let mut a=std::array::from_fn::<f32,8,_>(|i|u[idx(i)]);for n in [8,4,2]{let old=a;for i in 0..n/2{a[i]=(old[2*i]+old[2*i+1])*0.5;a[n/2+i]=(old[2*i]-old[2*i+1])*0.5;}}for i in 1..8{a[i]*=if i<2{0.9}else if i<4{0.7}else{0.4};}for n in [2,4,8]{let old=a;for i in 0..n/2{a[2*i]=old[i]+old[n/2+i];a[2*i+1]=old[i]-old[n/2+i];}}for i in 0..8{u[idx(i)]=a[i];}}}u}
+#[cfg(test)] mod experimental_filter_tests{use super::*;#[test]fn constant(){let u=experimental_filter([0.5;64]);assert!(u.iter().all(|&x|(x-0.5).abs()<1e-5));}#[test]fn reflection(){let x=std::array::from_fn(|i|((i*13%31)as f32-15.0)/16.0);let y=experimental_filter(x);let z=experimental_filter(std::array::from_fn(|i|-x[i^56]));for i in 0..64{assert!((y[i]+z[i^56]).abs()<1e-5);}}}
