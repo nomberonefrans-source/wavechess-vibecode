@@ -1237,9 +1237,7 @@ impl Searcher {
             }
         }
         for c in chains {
-            if !active[c.grp] {
-                c.active = false;
-            }
+            c.active = active[c.grp] && c.done.is_none();
         }
     }
 
@@ -1522,7 +1520,7 @@ impl Searcher {
                 }
             }
             depth += 1;
-            if depth == 3 {
+            if depth >= 3 && depth % 2 == 1 {
                 self.focus(&mut chains, hint);
             }
             best_lines = self.make_lines(&chains, nvar, depth, hint);
