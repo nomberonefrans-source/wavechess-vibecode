@@ -848,15 +848,21 @@ impl Searcher {
     /// Локальная концентрация распределения: 1 для единственного ответа,
     /// мала при многих почти равных возможных продолжениях.
     fn concentration(cs: &[Cand], tau: f32) -> f32 {
-        let peak = cs.iter().map(|c| c.val).max().unwrap_or(0);
-        let mut sum = 0.0;
-        let mut sq = 0.0;
+        // Effective support from Shannon entropy. Unlike collision mass,
+        // this accounts for the full low-amplitude tail of alternatives.
+        let peak = match cs.iter().map(|c| c.val).max() {
+            Some(v) => v as f64, None => return 0.0,
+        };
+        let tau = tau.max(1.0) as f64;
+        let mut mass = 0.0f64;
+        let mut moment = 0.0f64;
         for c in cs {
-            let p = ((c.val - peak) as f32 / tau).exp();
-            sum += p;
-            sq += p * p;
+            let logp = (c.val as f64 - peak) / tau;
+            let p = logp.exp();
+            mass += p;
+            moment += p * logp;
         }
-        (sq / (sum * sum)).clamp(0.0, 1.0)
+        (moment / mass - mass.ln()).exp().clamp(0.0, 1.0) as f32
     }
 
     fn extend(&self, c: &Chain, game: &[u64], tau: f32) -> Option<Chain> {
@@ -1036,9 +1042,16 @@ impl Searcher {
                 break;
             }
             let mut n = self.apply_pick(c, cand, certainty);
+            // Truncation discards evidence, even when the retained carriers
+            // are subsequently renormalized to the parent's mass.
             n.w = (c.w * amplitude as f64).max(f64::MIN_POSITIVE);
             out.push(n);
         }
+        let full_mass: f64 = cs.iter().map(|cand|
+            ((cand.val as f64 - best as f64) / tau as f64).exp()).sum();
+        let retained_mass: f64 = out.iter().map(|n| n.w / c.w).sum();
+        let coverage = (retained_mass / full_mass).clamp(0.0, 1.0) as f32;
+        for n in &mut out { n.confidence *= coverage.sqrt(); }
         // Forward transport conserves the parent's mass, including when only
         // one plausible reply survives the energy window.
         let mass: f64 = out.iter().map(|n| n.w).sum();
