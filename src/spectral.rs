@@ -28,6 +28,8 @@ pub fn fwht(values: &mut [f32; 64]) {
 pub fn diffuse(mut field: [f32; 64]) -> [f32; 64] {
     // Each two-point mixing matrix has Walsh eigenvalues 1 and 1-2p.
     // Applying the six factors directly avoids both full transforms.
+    #[cfg(target_arch="x86_64")]
+    if std::is_x86_feature_detected!("avx2") {unsafe{diffuse_avx(&mut field);}return field;}
     for (bit, &mix) in MIX.iter().enumerate() {
         let stride = 1 << bit;
         for block in field.chunks_exact_mut(2 * stride) {
@@ -103,3 +105,7 @@ mod tests {
         assert_eq!(support(input, &[0.0; 64]), 0.0);
     }
 }
+
+#[cfg(target_arch="x86_64")]
+#[target_feature(enable="avx2")]
+unsafe fn diffuse_avx(field:&mut [f32;64]){use std::arch::x86_64::*;for(bit,&mix)in MIX.iter().enumerate(){let stride=1<<bit;for block in field.chunks_exact_mut(2*stride){let(lo,hi)=block.split_at_mut(stride);if stride<8{for(a,b)in lo.iter_mut().zip(hi){let f=mix*(*b-*a);*a+=f;*b-=f;}}else{for j in (0..stride).step_by(8){let a=_mm256_loadu_ps(lo.as_ptr().add(j));let b=_mm256_loadu_ps(hi.as_ptr().add(j));let f=_mm256_mul_ps(_mm256_set1_ps(mix),_mm256_sub_ps(b,a));_mm256_storeu_ps(lo.as_mut_ptr().add(j),_mm256_add_ps(a,f));_mm256_storeu_ps(hi.as_mut_ptr().add(j),_mm256_sub_ps(b,f));}}}}}
