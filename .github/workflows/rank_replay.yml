@@ -30,15 +30,13 @@ jobs:
           cargo build --release --features core
           pip install python-chess
           # Filter trace at source via FIFO to avoid retaining large field dumps.
-          mkfifo rank.pipe
-          grep -E '^(search|rank|focus_drop)[[:space:]]' rank.pipe > ranks.tsv &
-          FILTER=$!
+          for side in A B; do mkfifo rank-$side.pipe; grep -E '^(search|rank|focus_drop)[[:space:]]' rank-$side.pipe > ranks-$side.tsv & done
           python -u - <<'PY'
           import chess,chess.engine,chess.pgn,json,os,gzip
           report=json.load(open('report/report.json'))
           raw=[json.loads(l) for l in gzip.open('raw/moves.jsonl.gz','rt')]
-          e=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',env=dict(os.environ,WAVE_TRACE='rank.pipe'))
-          e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
+          engines={side:chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='rank-'+side+'.pipe')) for side in ('A','B')}
+          for e in engines.values(): e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
           results=[]
           # Preserve game history; separate engine per side in the original
           # is approximated here by replaying each side in its own pass.
@@ -50,35 +48,37 @@ jobs:
               b=g.board(); token=object()
               for mv in g.mainline_moves():
                   r=raw[idx]; assert r['fen']==b.fen()
-                  result=e.play(b,chess.engine.Limit(nodes=1048576),game=token,info=chess.engine.INFO_ALL)
+                  result=engines[r['side']].play(b,chess.engine.Limit(nodes=1048576),game=token,info=chess.engine.INFO_ALL)
                   results.append(dict(fen=b.fen(),original=mv.uci(),replay=result.move.uci(),nodes=result.info.get('nodes'),oracle=report['moves'][idx]['oracle'],side=r['side']))
                   b.push(mv); idx+=1
-          e.quit()
+          for e in engines.values(): e.quit()
           assert idx==len(raw)
           json.dump(results,open('replay.json','w'))
           print('MATCHED',sum(r['original']==r['replay'] for r in results),'OF',len(results))
           PY
-          wait "$FILTER"
+          wait
           python - <<'PY'
           import json
-          rows=json.load(open('replay.json')); i=-1
-          for line in open('ranks.tsv'):
-              p=line.rstrip('\n').split('\t')
-              if p[0]=='search':
-                  i+=1
-                  assert rows[i]['fen']==p[2]
-                  rows[i]['history']=[]; rows[i]['drops']=[]
-              elif p[0]=='rank' and i>=0 and p[4] in (rows[i]['oracle'],rows[i]['original'],rows[i]['replay']):
-                  rows[i]['history'].append(dict(phase=int(p[1]),nodes=int(p[2]),rank=int(p[3]),move=p[4],score=int(p[5]),local=int(p[6]),reflection=int(p[7]),active=int(p[8]),particles=int(p[9]),mass=float(p[10]),confidence=float(p[11]),length=int(p[12]),representative_score=int(p[13])))
-              elif p[0]=='focus_drop' and i>=0:
-                  rows[i]['drops'].append(p[1:])
+          rows=json.load(open('replay.json'))
+          for side in ('A','B'):
+            selected=[r for r in rows if r['side']==side]; i=-1
+            for line in open('ranks-'+side+'.tsv'):
+                p=line.rstrip('\n').split('\t')
+                if p[0]=='search':
+                    i+=1
+                    assert selected[i]['fen']==p[2]
+                    selected[i]['history']=[]; selected[i]['drops']=[]
+                elif p[0]=='rank' and i>=0 and p[4] in (selected[i]['oracle'],selected[i]['original'],selected[i]['replay']):
+                    selected[i]['history'].append(dict(phase=int(p[1]),nodes=int(p[2]),rank=int(p[3]),move=p[4],score=int(p[5]),local=int(p[6]),reflection=int(p[7]),active=int(p[8]),particles=int(p[9]),mass=float(p[10]),confidence=float(p[11]),length=int(p[12]),representative_score=int(p[13])))
+                elif p[0]=='focus_drop' and i>=0:
+                    selected[i]['drops'].append(p[1:])
           json.dump(rows,open('rank-report.json','w'))
           PY
-          gzip -1 ranks.tsv
+          gzip -1 ranks-*.tsv
       - uses: actions/upload-artifact@v4
         with:
           name: rank-replay-${{ matrix.pair }}
           path: |
             rank-report.json
             replay.json
-            ranks.tsv.gz
+            ranks-*.tsv.gz
