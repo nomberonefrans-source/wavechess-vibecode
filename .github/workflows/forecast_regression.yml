@@ -1,0 +1,58 @@
+name: Forecast regression audit
+on:
+  push:
+    branches: [experiment/core-source-value]
+    paths: ['.github/workflows/forecast_regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-dependencies
+          run-id: 52725048851
+          github-token: ${{ github.token }}
+      - run: |
+          python -m pip install python-chess
+          git worktree add --detach /tmp/core-base 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490
+          (cd /tmp/core-base && cargo build --release --locked --features core)
+          cargo build --release --locked --features core
+      - run: |
+          python - <<'PY'
+          import chess,chess.engine,json,collections
+          rows=json.load(open('dependencies.json'))
+          output=[]
+          for i,p in enumerate(['/tmp/core-base/target/release/wavechess','target/release/wavechess']):
+              with chess.engine.SimpleEngine.popen_uci(p) as e:
+                  e.configure({'Threads':1,'Hash':0,'Opening Variety':0,'Move Overhead':0})
+                  bad=[r for r in rows if r['answers'][i]['4096']['correct'] and not r['answers'][i]['16384']['correct']]
+                  good=[r for r in rows if not r['answers'][i]['4096']['correct'] and r['answers'][i]['16384']['correct']]
+                  print('engine',i,'unique regressions',len(bad),'recoveries',len(good),flush=True)
+                  for r in bad:
+                      b=chess.Board(r['fen']); phases=[]
+                      for n in (1024,2048,4096,8192,16384,32768,65536):
+                          trace=[]
+                          with e.analysis(b,chess.engine.Limit(nodes=n),game=object()) as a:
+                              for x in a:
+                                  if 'pv' in x and 'score' in x:
+                                      trace.append({'depth':x.get('depth'),'nodes':x.get('nodes'),'score':str(x['score']),'pv':[m.uci() for m in x['pv']]})
+                              best=a.wait().move.uci()
+                          phases.append({'budget':n,'best':best,'trace':trace})
+                      record={'engine':i,'fen':r['fen'],'tags':r['tags'],'expected':r['best'],'phases':phases}
+                      output.append(record)
+                      print(json.dumps({'engine':i,'fen':r['fen'],'expected':r['best'],'finals':[(x['budget'],x['best'],x['trace'][-1] if x['trace'] else None) for x in phases]}),flush=True)
+          json.dump(output,open('forecast-regressions.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forecast-regressions
+          path: forecast-regressions.json
