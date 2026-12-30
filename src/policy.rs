@@ -29,12 +29,13 @@ fn value(piece: i8) -> f32 {
 /// The same field serves every legal move and every term is scalar.
 fn preference(b: &Board, w: &WaveField, mv: Move, check: bool) -> f32 {
     let from = mv.from as usize;
-    let to = mv.to as usize;
+    let castle = matches!(mv.flag, FLAG_CASTLE_K | FLAG_CASTLE_Q);
+    let to = if castle && b.chess960 { (from / 8) * 8 + if mv.flag == FLAG_CASTLE_K {6} else {2} } else { mv.to as usize };
     let piece = b.sq[from].abs();
     let own = b.side_idx();
     let opp = 1 - own;
     let mass = if piece == KING { 4.0 } else { value(piece) };
-    let captured = if mv.flag == FLAG_EP {
+    let captured = if castle { 0.0 } else if mv.flag == FLAG_EP {
         1.0
     } else {
         value(b.sq[to])
