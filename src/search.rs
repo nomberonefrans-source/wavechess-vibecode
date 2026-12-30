@@ -1042,14 +1042,11 @@ impl Searcher {
     /// Deterministic stratified particle compression. It bounds memory/work
     /// without backing up any max/min values from descendants. Equal inputs
     /// yield identical ensembles at every completed phase on any thread count.
-    fn compress(chains: Vec<Chain>, limit: usize) -> Vec<Chain> {
-        let groups = chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1;
-        let mut grouped: Vec<Vec<Chain>> = (0..groups).map(|_| Vec::new()).collect();
-        for c in chains {
-            grouped[c.grp].push(c);
-        }
-        let mut result = Vec::new();
-        for mut group in grouped {
+    fn compress(mut chains: Vec<Chain>, limit: usize) -> Vec<Chain> {
+        chains.sort_by_key(|c|c.grp);
+        let mut iter=chains.into_iter().peekable();
+        let mut result=Vec::new();
+        while let Some(first)=iter.next(){let g=first.grp;let mut group=vec![first];while iter.peek().is_some_and(|c|c.grp==g){group.push(iter.next().unwrap());}
             if group.len() <= limit {
                 result.extend(group);
                 continue;
