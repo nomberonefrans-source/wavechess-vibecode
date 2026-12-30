@@ -1207,6 +1207,17 @@ impl Searcher {
         let order = |a: &(i32, usize), b: &(i32, usize)| {
             b.0.cmp(&a.0).then(chains[a.1].grp.cmp(&chains[b.1].grp))
         };
+        if crate::trace::enabled() {
+            let mut full = ranked.clone();
+            full.sort_unstable_by(order);
+            let nodes = self.counter.values().0;
+            for (rank, &(score, i)) in full.iter().enumerate() {
+                let c = &chains[i];
+                let g = &groups[c.grp];
+                let active = chains.iter().filter(|x| x.grp == c.grp && x.active).count();
+                crate::trace::event(format_args!("rank\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", _depth,nodes,rank+1,c.mv.to_uci(),score,c.s0,self.front.get(c.grp).copied().unwrap_or(c.s0),active,g.count,g.mass,g.confidence/g.mass,c.moves.len(),scores[i]));
+            }
+        }
         if nvar < ranked.len() {
             ranked.select_nth_unstable_by(nvar, order);
             ranked.truncate(nvar);
@@ -1242,6 +1253,7 @@ impl Searcher {
                 .position(|l| l.pv[0] == c.mv)
                 .expect("root line");
             if rank >= keep && (rank >= 2 * keep || ranked[rank].score < peak - 60) {
+                if c.active && crate::trace::enabled() { crate::trace::event(format_args!("focus_drop\t{}\t{}\t{}\t{}\t{}",self.counter.values().0,c.mv.to_uci(),rank+1,ranked[rank].score,peak)); }
                 c.active = false;
             }
         }
