@@ -636,6 +636,7 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
     let bk = b.ksq[1] as usize;
 
     let mut direct_control = [0.0; 64];
+    let mut support_at = [0.0f32; 64];
     // 1) масса + контроль пространства + давление вокруг королей
     for s in 0..64usize {
         e.mass += w.charge[s];
@@ -647,7 +648,10 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         // вид центру притягивать короля за счёт собственных активных фигур.
         let white = sat(w.amp[0][s]);
         let black = sat(w.amp[1][s]);
-        direct_control[s] = white - black;
+        if ps.spectral > 0.0 {
+            direct_control[s] = white - black;
+        }
+        support_at[s] = if b.sq[s] > 0 { white } else { black };
         e.king += ps.k_king
             * (white / (1.0 + black) * t.zone[bk][s] - black / (1.0 + white) * t.zone[wk][s]);
     }
@@ -696,7 +700,7 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
                 sign * t.centre[s] * (ps.king_activity * (1.0 - phase) - ps.king_shelter * phase);
             continue;
         }
-        let support = sat(w.amp[c][s]);
+        let support = support_at[s];
         e.placement += sign
             * (ps.relief * t.inverse_mass[(p.abs() - 1) as usize] * t.centre[s]
                 + ps.cohesion * t.support_mass[(p.abs() - 1) as usize] * support);
