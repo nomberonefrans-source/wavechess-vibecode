@@ -1460,6 +1460,13 @@ impl Searcher {
             if self.stop_now() {
                 break;
             }
+            let ranked = self.make_lines(&chains, usize::MAX, depth, hint);
+            for (rank, line) in ranked.iter().enumerate() {
+                if let Some(c) = chains.iter().find(|c| c.mv == line.pv[0]) {
+                    priority[c.grp] = rank;
+                }
+            }
+            chains.sort_by_key(|c| priority[c.grp]);
             let ps = Ps::load();
             let rk = (ps.reply_k as usize).clamp(1, 8);
             let tau = ps.reply_tau.clamp(1.0, 1000.0);
