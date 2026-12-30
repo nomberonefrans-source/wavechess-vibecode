@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let mut bins=std::collections::BTreeSet::new();let mut counts=vec![0usize;group.len()];let mut n=0;for j in 0..slots{let target=radical(j+1)*total;let i=pick(&group,target);counts[i]+=1;n+=1;bins.insert((group[i].phases.minimum.div_euclid(100),group[i].moves.len()));let k=bins.len().saturating_sub(1) as f64;if k>0.0{let bound=k/0.2*(1.0-2.0/(9.0*k)+2.326*(2.0/(9.0*k)).sqrt()).powi(3);if n>=4&&n as f64>=bound{break;}}}for(mut c,k)in group.into_iter().zip(counts){if k>0{c.w=total*k as f64/n as f64;result.push(c);}}
         }
         result
     }
@@ -1986,3 +1970,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn radical(n:usize)->f64{(n as u32).reverse_bits() as f64/4294967296.0}
+fn pick(group:&[Chain],mut t:f64)->usize{let mut i=0;while i+1<group.len()&&t>group[i].w{t-=group[i].w;i+=1;}i}
