@@ -255,7 +255,7 @@ fn settle_with_moves(
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
-    let base = e.total * mover as f32;
+    let base = (e.total + experimental_field(b, &w)) * mover as f32;
     let mut loss = 0.0f32;
     // Только осуществимые захваты: при шахе возможны и взятие шахующей фигуры,
     // и перекрытие луча с захватом другой фигуры. Псевдоударов недостаточно.
@@ -1984,5 +1984,40 @@ mod tests {
         let r = run(&b, &[b.hash], 1, 1, 0);
         assert_eq!(r.best.to_uci(), "a1a8");
         assert_eq!(r.score, MATE - 1);
+    }
+}
+
+fn orthogonal_neighbors(s:usize)->[Option<usize>;4] {
+    [if s%8>0 {Some(s-1)}else{None},if s%8<7 {Some(s+1)}else{None},
+     if s>=8 {Some(s-8)}else{None},if s<56 {Some(s+8)}else{None}]
+}
+fn experimental_field(b:&Board,w:&wave::WaveField)->f32 {
+    let mut score = 0.0;
+    for s in 0..64 {
+        let p = b.sq[s];
+        if p == 0 { continue; }
+        let c = if p > 0 { 0 } else { 1 };
+        let net = |i:usize| w.amp[c][i]-w.amp[1-c][i];
+        let mut sum = 0.0;
+        let mut n = 0.0;
+        for t in orthogonal_neighbors(s).into_iter().flatten() {
+            sum += net(t); n += 1.0;
+        }
+        let lap = sum/n-net(s);
+        score += p.signum() as f32 * 8.0 * lap/(1.0+lap.abs());
+    }
+    score
+}
+#[cfg(test)]
+mod experimental_field_tests {
+    use super::*;
+    #[test] fn mirrored_field() {
+        let b=Board::from_fen("4k3/8/2n5/3p4/4P3/2B5/8/4K3 w - - 0 1").unwrap();
+        let m=b.mirrored();
+        let (w,_)=wave::analyze_with(&b,&Ps::load());
+        let (v,_)=wave::analyze_with(&m,&Ps::load());
+        let a=experimental_field(&b,&w); let z=experimental_field(&m,&v);
+        assert!(a.is_finite() && z.is_finite());
+        assert!((a+z).abs()<0.01);
     }
 }
