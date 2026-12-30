@@ -1,3 +1,22 @@
+# WaveChess — Core — активный эксперимент
+
+Цель: уменьшить стоимость узла при сохранении или росте силы. Исходный коммит `0d1d1a3c56f905c124d6dbe77a2bce463f961b94`. Исторический результат +34 Elo против ASA сообщён пользователем; независимое подтверждение не найдено. [Проверенный запуск](https://github.com/nomberonefrans-source/wavechess-vibecode/actions/runs/52702035001) завершился ошибкой компиляции MoveList. Сравнивать на равном времени и равном числе узлов.
+
+## Навигация по экспериментам
+
+| Приоритет | Ветка | Назначение |
+|---|---|---|
+| 1 | [Core](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/experiment/sol62-cheap-nodes) | Активная разработка, снижение стоимости узла |
+| 2 | [ASA](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/experiment/sol62-asa) | Контрольная версия; исходный SHA 8a4f32e9 |
+| — | [trash](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/trash) | Снимки завершённых экспериментов |
+| — | [V5](https://github.com/nomberonefrans-source/wavechess-vibecode/tree/wavechess-5) | Отдельная основная версия |
+
+[GitHub Actions](https://github.com/nomberonefrans-source/wavechess-vibecode/actions)
+
+---
+
+## Исходная документация
+
 # WaveChess 5
 
 Ветка `wavechess-5`: резонанс волн, проверка форсированных импульсов на своей фазе,
@@ -219,3 +238,4 @@ python tests/validate_match.py ladder.json versions.json
 Замеры повторной позиции с прогретым хэшем показывают верхнюю границу пользы
 повторного использования; это не оценка Elo. Для более серьёзной рейтинговой
 оценки нужны значительно больше независимых дебютов и более длинный контроль.
+
