@@ -847,16 +847,21 @@ impl Searcher {
 
     /// Локальная концентрация распределения: 1 для единственного ответа,
     /// мала при многих почти равных возможных продолжениях.
+    // Shannon effective concentration: exp(-H), where H is the entropy
+    // of the normalized candidate amplitudes. Unlike collision probability,
+    // this is sensitive to the entire low-probability tail.
     fn concentration(cs: &[Cand], tau: f32) -> f32 {
+        if cs.is_empty() { return 0.0; }
         let peak = cs.iter().map(|c| c.val).max().unwrap_or(0);
-        let mut sum = 0.0;
-        let mut sq = 0.0;
+        let mut sum = 0.0f64;
+        let mut weighted_log = 0.0f64;
         for c in cs {
-            let p = ((c.val - peak) as f32 / tau).exp();
+            let log_p = (c.val as f64 - peak as f64) / tau.max(f32::MIN_POSITIVE) as f64;
+            let p = log_p.exp();
             sum += p;
-            sq += p * p;
+            weighted_log += p * log_p;
         }
-        (sq / (sum * sum)).clamp(0.0, 1.0)
+        (weighted_log / sum - sum.ln()).exp().clamp(0.0, 1.0) as f32
     }
 
     fn extend(&self, c: &Chain, game: &[u64], tau: f32) -> Option<Chain> {
