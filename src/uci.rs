@@ -490,7 +490,7 @@ pub fn run() {
 
                 let mut time_ms: u64 = 0;
                 let mut max_depth: i32 = crate::search::DEFAULT_DEPTH;
-                if infinite {
+                if infinite || (nodes > 0 && depth == 0 && movetime == 0 && !have_clock) {
                     max_depth = crate::search::MAX_DEPTH;
                     // Цепочки растут до лимита модели; bestmove ждёт stop.
                 } else if movetime > 0 {
