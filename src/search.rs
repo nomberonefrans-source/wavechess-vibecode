@@ -881,7 +881,7 @@ impl Searcher {
     /// Своя фаза: кроме ведущего по градиенту проверяются до двух форсированных
     /// импульсов (или почти равных ходов). Каждый оценивается мягкой мерой риска
     /// по взятиям, превращениям и шахам соперника.
-    fn resonant_pick(&self, b: &Board, cs: &[Cand], tau: f32) -> Option<Cand> {
+    fn resonant_candidates(&self, b: &Board, cs: &[Cand], tau: f32) -> Option<Vec<Cand>> {
         let width = (Ps::load().own_k as usize).clamp(1, 3);
         let lead = &cs[0];
         let mut picks = [0usize; 3];
@@ -903,30 +903,46 @@ impl Searcher {
                 }
             }
         }
-        let mut chosen = (0, lead.val);
-        if n > 1 {
-            chosen.1 = i32::MIN;
-            for &i in &picks[..n] {
-                if self.stop_now() {
-                    return None;
-                }
-                let val = if cs[i].term || cs[i].val.abs() >= MATE_BOUND {
-                    cs[i].val
-                } else {
-                    self.probe(&b.make(cs[i].mv), cs[i].val, tau)
-                };
-                if val > chosen.1 {
-                    chosen = (i, val);
-                }
-            }
+        let mut out = Vec::with_capacity(n);
+        for &i in &picks[..n] {
+            if self.stop_now() { return None; }
+            let c = &cs[i];
+            let val = if n == 1 || c.term || c.val.abs() >= MATE_BOUND {
+                c.val
+            } else { self.probe(&b.make(c.mv), c.val, tau) };
+            out.push(Cand { mv: c.mv, val, optimism: c.optimism, term: c.term });
         }
-        let c = &cs[chosen.0];
-        Some(Cand {
-            mv: c.mv,
-            val: chosen.1,
-            optimism: c.optimism,
-            term: c.term,
-        })
+        out.sort_by(|a,b| b.val.cmp(&a.val));
+        Some(out)
+    }
+
+    fn resonant_pick(&self, b: &Board, cs: &[Cand], tau: f32) -> Option<Cand> {
+        self.resonant_candidates(b, cs, tau)?.into_iter().next()
+    }
+
+    fn extend_ensemble(&self, c: &Chain, game: &[u64], tau: f32) -> Option<Vec<Chain>> {
+        if !c.active { return Some(vec![c.clone()]); }
+        if self.stop_now() { return None; }
+        let scored = self.score_moves(&c.board, game, &c.hashes, self.cfg.threads, true);
+        if scored.iter().any(|x| x.is_none()) { return None; }
+        let mut cs: Vec<Cand> = scored.into_iter().flatten().collect();
+        cs.sort_by(|a,b| b.val.cmp(&a.val));
+        cs.first()?;
+        let certainty = Self::concentration(&cs, tau);
+        let picks = self.resonant_candidates(&c.board, &cs, tau)?;
+        let peak = picks.first()?.val;
+        let mut out = Vec::new();
+        for pick in &picks {
+            if peak >= MATE_BOUND && pick.val < MATE_BOUND { continue; }
+            let mass = ((pick.val as f64 - peak as f64) / tau as f64).exp();
+            if mass <= 0.0 { continue; }
+            let mut next = self.apply_pick(c, pick, certainty);
+            next.w = mass;
+            out.push(next);
+        }
+        let total: f64 = out.iter().map(|n| n.w).sum();
+        for n in &mut out { n.w = (c.w * (n.w / total)).max(f64::MIN_POSITIVE); }
+        Some(out)
     }
 
     /// log-mean-exp по форсированным ответам; никогда не повышает оценку.
@@ -1512,7 +1528,7 @@ impl Searcher {
                 if c.moves.len() % 2 == 1 && rk > 1 {
                     self.branch(&c, &game, rk, tau)
                 } else {
-                    self.extend(&c, &game, tau).map(|n| vec![n])
+                    if c.moves.len() % 2 == 0 { self.extend_ensemble(&c, &game, tau) } else { self.extend(&c, &game, tau).map(|n| vec![n]) }
                 }
             });
             if bundles.iter().any(|x| x.is_none()) { break "interrupted_front"; }
