@@ -1,0 +1,1 @@
+Abandoned Chess960 experiment. Do not merge into Core.
