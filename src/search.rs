@@ -1070,25 +1070,9 @@ impl Searcher {
             } else {
                 limit
             };
-            let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            let total:f64=group.iter().map(|c|c.w).sum();if slots==0||total<=0.0{continue;}
+            let mut frequency=std::collections::HashMap::new();for c in &group{for &h in &c.hashes{*frequency.entry(h).or_insert(0usize)+=1;}}
+            let mut ranked:Vec<usize>=(0..group.len()).collect();let novelty=|i:usize|{let c=&group[i];c.hashes.iter().map(|h|1.0/(*frequency.get(h).unwrap_or(&1) as f64)).sum::<f64>()/c.hashes.len().max(1) as f64};ranked.sort_by(|&i,&j|novelty(j).total_cmp(&novelty(i)).then(group[j].w.total_cmp(&group[i].w)));ranked.truncate(slots);let kept=ranked.iter().map(|&i|group[i].w).sum::<f64>();if kept>0.0{for i in ranked{let mut c=group[i].clone();c.w*=total/kept;result.push(c);}}
         }
         result
     }
