@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let mut order:Vec<usize>=(0..group.len()).collect();let dominates=|a:usize,b:usize|{let x=&group[a];let y=&group[b];x.w>=y.w&&x.confidence>=y.confidence&&x.phases.minimum<=y.phases.minimum&&(x.w>y.w||x.confidence>y.confidence||x.phases.minimum<y.phases.minimum)};let mut chosen=Vec::new();while chosen.len()<slots&&!order.is_empty(){let mut front:Vec<usize>=order.iter().copied().filter(|&i|!order.iter().any(|&j|dominates(j,i))).collect();front.sort_by(|&a,&b|group[b].w.total_cmp(&group[a].w));for &i in &front{if chosen.len()<slots{chosen.push(i);}}order.retain(|i|!front.contains(i));}let kept=chosen.iter().map(|&i|group[i].w).sum::<f64>();for i in chosen{let mut c=group[i].clone();c.w*=total/kept;result.push(c);}
         }
         result
     }
