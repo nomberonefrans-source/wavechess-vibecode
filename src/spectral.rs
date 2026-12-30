@@ -28,17 +28,9 @@ pub fn fwht(values: &mut [f32; 64]) {
 pub fn diffuse(mut field: [f32; 64]) -> [f32; 64] {
     // Each two-point mixing matrix has Walsh eigenvalues 1 and 1-2p.
     // Applying the six factors directly avoids both full transforms.
-    for (bit, &mix) in MIX.iter().enumerate() {
-        let stride = 1 << bit;
-        for block in field.chunks_exact_mut(2 * stride) {
-            let (lo, hi) = block.split_at_mut(stride);
-            for (a, b) in lo.iter_mut().zip(hi) {
-                let flux = mix * (*b - *a);
-                *a += flux;
-                *b -= flux;
-            }
-        }
-    }
+    let mut q=field.map(|x|(x*16777216.0).round() as i64);
+    for(bit,shift)in [2,3,4,2,3,4].into_iter().enumerate(){let stride=1<<bit;for block in q.chunks_exact_mut(2*stride){let(lo,hi)=block.split_at_mut(stride);for(a,b)in lo.iter_mut().zip(hi){let d=*b-*a;let f=d/(1i64<<shift);*a+=f;*b-=f;}}}
+    field=q.map(|x|x as f32/16777216.0);
     field
 }
 
