@@ -1,0 +1,28 @@
+name: Wave source dependency diagnostics
+on:
+  push:
+    branches: [experiment/core-source-value]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  motifs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          python -m pip install python-chess
+          git worktree add --detach /tmp/core-base 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490
+          (cd /tmp/core-base && cargo build --release --locked --features core)
+          cargo build --release --locked --features core
+      - run: python tests/source_dependencies.py /usr/games/stockfish /tmp/core-base/target/release/wavechess target/release/wavechess
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-dependencies
+          path: dependencies.json
