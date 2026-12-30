@@ -1148,7 +1148,10 @@ impl Searcher {
     }
 
     fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
-        let scores: Vec<i32> = chains.iter().map(|c| self.chain_score(c, hint)).collect();
+        let mut scores=vec![0i32;chains.len()];
+        let mut indices:Vec<usize>=(0..chains.len()).collect();
+        indices.sort_by_key(|&i|chains[i].grp);
+        for tile in indices.chunks(16){for &i in tile{scores[i]=self.chain_score(&chains[i],hint);}}
         let ng = chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1;
         #[derive(Default)]
         struct Group {
