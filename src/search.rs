@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let mut strata=[Vec::new(),Vec::new(),Vec::new()];for(i,c)in group.iter().enumerate(){let d=c.s0-c.phases.minimum;strata[if d>=300{2}else if d>=100{1}else{0}].push(i);}let mut selected=Vec::new();let mut mass=Vec::new();for ids in strata.iter().rev(){if ids.is_empty()||selected.len()==slots{continue;}let j=*ids.iter().max_by(|&&a,&&b|group[a].w.total_cmp(&group[b].w)).unwrap();selected.push(j);mass.push(ids.iter().map(|&i|group[i].w).sum::<f64>());}let kept=mass.iter().sum::<f64>();for(j,w)in selected.into_iter().zip(mass){let mut c=group[j].clone();c.w=w*total/kept;result.push(c);}
         }
         result
     }
