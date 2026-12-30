@@ -10,12 +10,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - uses: dtolnay/rust-toolchain@stable
       - run: |
           git worktree add --detach /tmp/core-base 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490
           cargo build --release --locked --features core
           (cd /tmp/core-base && cargo build --release --locked --features core)
-          pip install python-chess
+          python -m pip install python-chess
       - name: Paired deterministic comparison
         run: |
           python - <<'PY'
