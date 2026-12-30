@@ -455,6 +455,8 @@ impl Moments {
 
 #[derive(Clone, Copy)]
 struct Phases {
+    td: f32,
+    eligibility: f32,
     complete: Moments,
     pending: Option<(i32, f32)>,
     minimum: i32,
@@ -464,6 +466,8 @@ struct Phases {
 impl Phases {
     fn new(base: i32) -> Self {
         Self {
+            td: base as f32,
+            eligibility: 0.0,
             complete: Moments {
                 smooth: base as f32,
                 drawdown: 0.0,
@@ -476,6 +480,8 @@ impl Phases {
     }
 
     fn push(&mut self, base: i32, value: i32, confidence: f32) {
+        self.eligibility=(0.7*self.eligibility+confidence).min(2.0);
+        self.td+=0.2*self.eligibility*(value as f32-self.td);
         self.minimum = self.minimum.min(value);
         if let Some((reply, previous)) = self.pending.take() {
             let mean = 0.5 * (reply + value) as f32;
@@ -1115,7 +1121,7 @@ impl Searcher {
         let delta = smooth - c.s0 as f32;
         // Каждая фаза уже взвешена своей достоверностью. Это сохраняет
         // раннюю информацию и ослабляет как далёкие выигрыши, так и потери.
-        let forecast = delta;
+        let forecast = 0.5*delta+0.5*(c.phases.td-c.s0 as f32);
         let mut score = c.s0 as f32 + weight * forecast;
         if phase_mass > 0.0 {
             // Среднеквадратичный провал энергии: позднее восстановление
