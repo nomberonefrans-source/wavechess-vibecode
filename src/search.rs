@@ -1070,23 +1070,55 @@ impl Searcher {
             } else {
                 limit
             };
+            // Deterministic residual transport: preserve terminal classes and
+            // distribute the remaining mass across ordered energy strata.
+            // Never blend board/history state; only transport particle mass.
+            if slots == 0 { continue; }
+            group.sort_by(|a,b| {
+                let class = |c: &Chain| match c.done {
+                    Some(End::Mate { sign, .. }) if sign < 0 => 0,
+                    Some(End::Draw) => 1,
+                    None => 2,
+                    Some(End::Mate { .. }) => 3,
+                };
+                class(a).cmp(&class(b))
+                    .then(a.phases.minimum.cmp(&b.phases.minimum))
+                    .then(a.moves.len().cmp(&b.moves.len()))
+                    .then(a.board.hash.cmp(&b.board.hash))
+            });
             let total: f64 = group.iter().map(|c| c.w).sum();
+            if total <= 0.0 { continue; }
             let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
+            let mut weights = vec![0.0f64; group.len()];
+            let mut i = 0usize;
+            let mut left = group[0].w;
+            for bin in 0..slots {
+                let mut remaining = if bin + 1 == slots {
+                    (total - step * bin as f64).max(0.0)
+                } else { step };
+                let mut representative = i;
+                let mut largest = -1.0f64;
+                let mut assigned = 0.0;
+                while remaining > 0.0 && i < group.len() {
+                    let take = left.min(remaining);
+                    if take > largest { largest = take; representative = i; }
+                    assigned += take;
+                    remaining -= take;
+                    left -= take;
+                    if left <= 0.0 {
+                        i += 1;
+                        if i < group.len() { left = group[i].w; }
+                    }
                 }
-                counts[i] += 1;
+                weights[representative] += assigned;
             }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
+            let assigned: f64 = weights.iter().sum();
+            if assigned > 0.0 {
+                for (mut c, w) in group.into_iter().zip(weights) {
+                    if w > 0.0 {
+                        c.w = w * (total / assigned);
+                        result.push(c);
+                    }
                 }
             }
         }
@@ -1491,7 +1523,12 @@ impl Searcher {
                 if !replace[i] { next.push(c); }
             }
             next.extend(bundles.into_iter().flatten().flatten());
-            chains = Self::compress(next, particles.max(rk));
+            // Compress only the advanced front; untouched fronts retain their
+            // exact particles and ordering.
+            let (advanced, mut untouched): (Vec<Chain>, Vec<Chain>) =
+                next.into_iter().partition(|c| c.grp == g);
+            untouched.extend(Self::compress(advanced, particles.max(rk)));
+            chains = untouched;
             epoch += 1;
             visits[g] = epoch;
             depth = chains.iter().map(|c| c.moves.len() as i32).max().unwrap_or(1);
