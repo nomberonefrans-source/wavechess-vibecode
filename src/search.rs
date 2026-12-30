@@ -912,6 +912,7 @@ impl Searcher {
             } else { self.probe(&b.make(c.mv), c.val, tau) };
             out.push(Cand { mv: c.mv, val, optimism: c.optimism, term: c.term });
         }
+        if self.stop_now() { return None; }
         out.sort_by(|a,b| b.val.cmp(&a.val));
         Some(out)
     }
@@ -951,38 +952,31 @@ impl Searcher {
         b.gen_pseudo(&mut pseudo, false);
         let enemy_king = b.ksq[1 - b.side_idx()] as usize;
         let checks = CheckMap::new(b, b.attacked(enemy_king, b.side));
-        let mut seen = [0i32; 9];
-        seen[0] = value;
-        let mut n = 1;
+        // Online log-sum-exp over every legal forcing reply. The reference
+        // shifts as new adverse observations arrive, avoiding overflow and
+        // generator-order bias without storing a fixed-size sample.
+        let mut low = value;
+        let mut sum = 1.0f64;
+        let mut n = 1usize;
+        let tau = tau.max(1.0) as f64;
         for &mv in &pseudo.m[..pseudo.n] {
-            if n == seen.len() {
-                break;
-            }
+            if self.stop_now() { return value; }
             let contact = b.sq[mv.to as usize] != 0 || mv.flag == FLAG_EP || mv.promo != 0;
-            if !contact && !checks.possible(b, mv) {
-                continue;
-            }
+            if !contact && !checks.possible(b, mv) { continue; }
             let next = b.make(mv);
             if next.attacked(next.ksq[b.side_idx()] as usize, -b.side)
-                || (!contact && !next.in_check())
-            {
-                continue;
-            }
+                || (!contact && !next.in_check()) { continue; }
             let reply = self.settle(&next);
-            seen[n] = if reply == LOCAL_DRAW {
-                0
+            let x = if reply == LOCAL_DRAW { 0 } else { -reply.clamp(-20000, 20000) };
+            if x < low {
+                sum = sum * ((x as f64 - low as f64) / tau).exp() + 1.0;
+                low = x;
             } else {
-                -reply.clamp(-20000, 20000)
-            };
+                sum += ((low as f64 - x as f64) / tau).exp();
+            }
             n += 1;
         }
-        let low = *seen[..n].iter().min().expect("own value");
-        let mean = seen[..n]
-            .iter()
-            .map(|&x| ((low - x) as f32 / tau).exp())
-            .sum::<f32>()
-            / n as f32;
-        ((low as f32 - tau * mean.ln()).round() as i32).min(value)
+        ((low as f64 - tau * (sum / n as f64).ln()).round() as i32).min(value)
     }
 
     /// Отражённый фронт: волна проходит через *все* ответы соперника, включая
