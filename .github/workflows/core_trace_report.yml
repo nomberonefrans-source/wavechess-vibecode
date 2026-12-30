@@ -1,0 +1,75 @@
+name: Core trace regression report
+on:
+  push:
+    branches: [experiment/sol62-cheap-nodes]
+    paths: [.github/workflows/core_trace_report.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52729676226
+          name: deep-pair-${{ matrix.pair }}
+          path: audit
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          pip install python-chess
+          python -u - <<'PY'
+          import chess,chess.engine,gzip,json,collections,statistics,glob
+          sf=chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish')
+          sf.configure({'Threads':1,'Hash':64})
+          def score(b,m):
+              x=sf.analyse(b,chess.engine.Limit(nodes=1000000),root_moves=[chess.Move.from_uci(m)])
+              return x['score'].pov(b.turn).score(mate_score=30000)
+          rows=[]; reversals=[]; errors=[]
+          with gzip.open('audit/moves.jsonl.gz','rt') as f:
+              for line in f:
+                  r=json.loads(line); b=chess.Board(r['fen']); final=r['move']
+                  phases=[]; nodes=None; depth=None
+                  for p in r['phases']:
+                      nodes=p.get('nodes',nodes); depth=p.get('depth',depth)
+                      if p.get('pv') and p.get('multipv',1)==1:
+                          phases.append(dict(move=p['pv'][0],nodes=nodes,depth=depth,score=p.get('score')))
+                  moves=list(dict.fromkeys([p['move'] for p in phases]+[final]))
+                  scores={m:score(b,m) for m in moves}
+                  best=sf.analyse(b,chess.engine.Limit(nodes=1000000))
+                  oracle=best['pv'][0].uci()
+                  if oracle not in scores: scores[oracle]=score(b,oracle)
+                  regret=max(scores.values())-scores[final]
+                  row=dict(fen=r['fen'],side=r.get('side'),played=final,nodes=nodes,depth=depth,regret=regret,oracle=oracle,phases=phases,scores=scores)
+                  rows.append(row)
+                  seen=set()
+                  for i,p in enumerate(phases):
+                      if p['move'] not in seen and p['move']!=final and scores[p['move']]>scores[final]:
+                          seen.add(p['move'])
+                          switch=next((q for q in phases[i+1:] if q['move']!=p['move']),None)
+                          reversals.append(dict(fen=r['fen'],side=r.get('side'),abandoned=p,first_switch=switch,played=final,loss=scores[p['move']]-scores[final],abandoned_oracle_best=p['move']==oracle,final_nodes=nodes))
+                  if regret>=200: errors.append(row)
+          sf.quit()
+          counts={}
+          for path in glob.glob('audit/*trace.tsv.gz'):
+              c=collections.Counter()
+              with gzip.open(path,'rt') as f:
+                  for line in f: c[line.split('\t',1)[0]]+=1
+              counts[path]=dict(c)
+          reversals.sort(key=lambda r:r['loss'],reverse=True)
+          errors.sort(key=lambda r:r['regret'],reverse=True)
+          summary=dict(moves=len(rows),reported_nodes=sum(r['nodes'] or 0 for r in rows),missing_node_counts=sum(r['nodes'] is None for r in rows),trace_counts=counts,regressions=len(reversals),unique_regression_positions=len(set(r['fen'] for r in reversals)),blunders=len(errors),mean_regret=statistics.mean(r['regret'] for r in rows if all(abs(v)<29000 for v in r['scores'].values())) if any(all(abs(v)<29000 for v in r['scores'].values()) for r in rows) else None,top_reversals=reversals[:20])
+          print(json.dumps(summary,indent=2))
+          with open('report.json','w') as f: json.dump(dict(summary=summary,moves=rows,reversals=reversals,errors=errors),f,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: regression-report-${{ matrix.pair }}
+          path: report.json

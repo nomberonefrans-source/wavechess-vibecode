@@ -611,7 +611,7 @@ impl Searcher {
         if self.stop.load(Ordering::Relaxed) {
             return true;
         }
-        if self.node_limit > 0 && self.counter.nodes() >= self.node_limit {
+        if self.node_limit > 0 && self.counter.values().0 >= self.node_limit {
             return true;
         }
         if self.time_limit_ms > 0 {
@@ -630,8 +630,10 @@ impl Searcher {
 
     fn settle_position(&self, b: &Board, history: Option<&[u64]>) -> LocalScore {
         self.counter.add(0);
+        if crate::trace::enabled() { crate::trace::event(format_args!("node\t{}\t{}\t{}", b.hash,b.to_fen(),history.is_some())); }
         if history.is_none() {
             if let Some(v) = self.cache.get(b.hash) {
+                if crate::trace::enabled() { crate::trace::event(format_args!("cache\t{}\t{}",b.hash,v)); }
                 return LocalScore {
                     value: v,
                     exposure: 0.0,
@@ -658,6 +660,7 @@ impl Searcher {
         if history.is_none() {
             self.cache.put(b.hash, v.value);
         }
+        if crate::trace::enabled() { crate::trace::event(format_args!("settled\t{}\t{}\t{}",b.hash,v.value,v.exposure)); }
         v
     }
 
@@ -670,13 +673,18 @@ impl Searcher {
             return Some(0);
         }
         let mut cnt = 0;
-        for &h in game.iter().chain(chain.iter()) {
+        for &h in game.iter() {
             if h == nb.hash {
                 cnt += 1;
-                if cnt >= 2 {
-                    return Some(0); // третье повторение
-                }
             }
+        }
+        for &h in chain.iter() {
+            if h == nb.hash {
+                cnt += 1;
+            }
+        }
+        if cnt >= 2 {
+            return Some(0); // третье повторение
         }
         None
     }
@@ -1009,6 +1017,7 @@ impl Searcher {
         let mut cs: Vec<Cand> = scored.into_iter().flatten().collect();
         cs.sort_by(|a, b| b.val.cmp(&a.val));
         let best = cs.first()?.val;
+        if crate::trace::enabled() { for (rank,cand) in cs.iter().enumerate() { crate::trace::event(format_args!("attempt\t{}\t{}\t{}\t{}\t{}\t{}",c.board.hash,cand.mv.to_uci(),rank,cand.val,((cand.val-best) as f32/tau).exp(),k)); } }
         let certainty = Self::concentration(&cs, tau);
         let mut out = Vec::new();
         for cand in cs.iter().take(k) {
@@ -1026,6 +1035,7 @@ impl Searcher {
         for n in &mut out {
             n.w = (n.w * (c.w / mass)).max(f64::MIN_POSITIVE);
         }
+        if crate::trace::enabled() { for n in &out { crate::trace::event(format_args!("transport\t{}\t{}\t{}\t{}\t{}",c.board.hash,n.board.hash,n.w,n.confidence,n.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } }
         Some(out)
     }
 
@@ -1107,11 +1117,10 @@ impl Searcher {
         // раннюю информацию и ослабляет как далёкие выигрыши, так и потери.
         let forecast = delta;
         let mut score = c.s0 as f32 + weight * forecast;
-        let mut risk_charge = 0.0f32;
         if phase_mass > 0.0 {
             // Среднеквадратичный провал энергии: позднее восстановление
             // в одной предположительной линии не стирает ранний риск.
-            risk_charge = weight * 0.35 * (drawdown / phase_mass).sqrt();
+            score -= weight * 0.35 * (drawdown / phase_mass).sqrt();
         }
         if let Some(End::Mate { sign, ply }) = c.done {
             let bonus =
@@ -1130,16 +1139,15 @@ impl Searcher {
         // final forecast still above that early evidence.
         if let Some((observed, confidence)) = c.phases.early_loss {
             let excess = (score - observed).clamp(0.0, wave::MASS[3]);
-            risk_charge = risk_charge.max(weight.sqrt() * confidence * excess);
+            score -= weight.sqrt() * confidence * excess;
         }
-        score -= risk_charge;
         if c.mv == hint {
             score += PLAN_BONUS as f32;
         }
         score.round().clamp(-20000.0, 20000.0) as i32
     }
 
-    fn rank_groups(&self, chains: &[Chain], nvar: usize, hint: Move) -> Vec<(i32, usize, f32, usize)> {
+    fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
         let scores: Vec<i32> = chains.iter().map(|c| self.chain_score(c, hint)).collect();
         let ng = chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1;
         #[derive(Default)]
@@ -1204,42 +1212,38 @@ impl Searcher {
             ranked.truncate(nvar);
         }
         ranked.sort_unstable_by(order);
-        ranked.into_iter().map(|(score, i)| {
-            let group = &groups[chains[i].grp];
-            (score, i, (group.confidence / group.mass) as f32, group.count)
-        }).collect()
-    }
-
-    fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
-        self.rank_groups(chains, nvar, hint).into_iter()
-            .map(|(score, i, confidence, replies)| Line {
+        ranked
+            .iter()
+            .take(nvar)
+            .map(|&(score, i)| Line {
                 score,
                 depth: chains[i].moves.len() as i32,
                 pv: chains[i].moves.clone(),
                 local_energy: chains[i].s0,
-                confidence,
-                replies,
-            }).collect()
+                confidence: (groups[chains[i].grp].confidence / groups[chains[i].grp].mass) as f32,
+                replies: groups[chains[i].grp].count,
+            })
+            .collect()
     }
 
     /// Слабые по энергии корневые траектории сохраняют оценку, но не тратят
     /// время на далёкие фазы. Основные корневые волны сохраняются независимо
     /// от количества запрошенных строк MultiPV.
     fn focus(&self, chains: &mut [Chain], hint: Move) {
-        let ranked = self.rank_groups(chains, usize::MAX, hint);
+        let ranked = self.make_lines(chains, usize::MAX, 0, hint);
         if ranked.len() <= self.cfg.wave_width {
             return;
         }
-        let peak = ranked[0].0;
+        let peak = ranked[0].score;
         let keep = self.cfg.wave_width;
-        let mut active = vec![true; chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1];
-        for (rank, &(score, i, _, _)) in ranked.iter().enumerate() {
-            if rank >= keep && (rank >= 2 * keep || score < peak - 60) {
-                active[chains[i].grp] = false;
-            }
-        }
         for c in chains {
-            c.active = active[c.grp] && c.done.is_none();
+            let rank = ranked
+                .iter()
+                .position(|l| l.pv[0] == c.mv)
+                .expect("root line");
+            if rank >= keep && (rank >= 2 * keep || ranked[rank].score < peak - 60) {
+                c.active = false;
+            }
         }
     }
 
@@ -1302,6 +1306,7 @@ impl Searcher {
         self.start = Instant::now();
         self.time_limit_ms = limits.time_ms;
         self.counter.clear();
+        if crate::trace::enabled() { crate::trace::event(format_args!("search\t{}\t{}",root.hash,root.to_fen())); }
         self.report = report;
         let cache_before = self.cache.stats();
 
@@ -1435,6 +1440,7 @@ impl Searcher {
         }
         let mut depth = 1;
         let mut best_lines = self.make_lines(&chains, nvar, depth, hint);
+        if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
         if self.report == Report::Uci {
             self.emit_uci(depth, &best_lines);
         }
@@ -1492,6 +1498,7 @@ impl Searcher {
                 chains.sort_by_key(|c| priority[c.grp]);
                 if !complete {
                     best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
+                    if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
                     break;
                 }
             } else {
@@ -1518,14 +1525,16 @@ impl Searcher {
                     .collect();
                 if !complete {
                     best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
+                    if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
                     break;
                 }
             }
             depth += 1;
-            if depth >= 3 && depth % 2 == 1 {
+            if depth == 3 {
                 self.focus(&mut chains, hint);
             }
             best_lines = self.make_lines(&chains, nvar, depth, hint);
+            if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
             if self.report == Report::Uci {
                 self.emit_uci(depth, &best_lines);
             }

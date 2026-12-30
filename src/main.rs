@@ -17,6 +17,7 @@ mod settings;
 mod spectral;
 mod uci;
 mod wave;
+mod trace;
 
 use std::io::IsTerminal;
 

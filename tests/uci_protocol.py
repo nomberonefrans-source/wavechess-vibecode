@@ -153,7 +153,7 @@ class Protocol(unittest.TestCase):
     def test_analysis_is_deterministic_and_all_weights_are_advertised(self):
         text = "\n".join(self.engine.handshake)
         self.assertIn("option name W:ReplyK", text)
-        self.assertRegex(text, r"(?m)^option name W:Spectral type string default [0-9]+(?:\.[0-9]+)?$")
+        self.assertIn("option name W:Spectral type string default 16", text)
         self.engine.send("setoption name UCI_AnalyseMode value true")
         choices = []
         for _ in range(3):

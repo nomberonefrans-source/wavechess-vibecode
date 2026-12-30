@@ -1,0 +1,94 @@
+name: Core causal audit
+on:
+  push:
+    branches: [experiment/sol62-cheap-nodes]
+    paths: [.github/workflows/core_causal_audit.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52729676226
+          name: deep-pair-${{ matrix.pair }}
+          path: raw
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52734558994
+          name: regression-report-${{ matrix.pair }}
+          path: report
+      - run: |
+          pip install python-chess
+          python -u - <<'PY'
+          import gzip,json,glob,collections,chess,statistics
+          report=json.load(open('report/report.json'))
+          raw=[json.loads(l) for l in gzip.open('raw/moves.jsonl.gz','rt')]
+          assert len(raw)==len(report['moves'])
+          targets=collections.defaultdict(set)
+          for r in report['reversals']: targets[r['fen']].add(r['abandoned']['move'])
+          traces=collections.defaultdict(list)
+          for path in glob.glob('raw/*trace.tsv.gz'):
+              current=None
+              def finish():
+                  if current: traces[current['fen']].append(current)
+              for line in gzip.open(path,'rt'):
+                  p=line.rstrip('\n').split('\t'); kind=p[0]
+                  if kind=='search':
+                      finish()
+                      current=dict(fen=p[2],counts={},fronts={},phase_lengths={},last_depth=0)
+                  elif current:
+                      c=current['counts']; c[kind]=c.get(kind,0)+1
+                      if kind=='phase' and len(p)>=8:
+                          d=int(p[1]); current['last_depth']=max(current['last_depth'],d)
+                          seq=p[7].split()
+                          if seq:
+                              lens=current['phase_lengths'].setdefault(str(d),[len(seq),len(seq)])
+                              lens[0]=min(lens[0],len(seq)); lens[1]=max(lens[1],len(seq))
+                              if seq[0] in targets[current['fen']]:
+                                  front=current['fronts'].setdefault(seq[0],{})
+                                  q=front.setdefault(str(d),dict(active=0,inactive=0,mass=0,confidence_max=0))
+                                  q['active' if p[6]=='true' else 'inactive']+=1
+                                  q['mass']+=float(p[4]); q['confidence_max']=max(q['confidence_max'],float(p[5]))
+              finish()
+          findings=[]; sacrifices=[]; mismatches=[]; stop=collections.Counter()
+          def material(b,color):
+              return sum(len(b.pieces(t,color))*v for t,v in [(1,100),(2,320),(3,330),(4,500),(5,900)])
+          for i,(r,m) in enumerate(zip(raw,report['moves'])):
+              b=chess.Board(r['fen']); mv=chess.Move.from_uci(r['move']); after=b.copy(); after.push(mv)
+              candidates=traces.get(r['fen'],[])
+              t=next((x for x in candidates if x['counts'].get('node',0)==m['nodes']),candidates[0] if candidates else None)
+              if t:
+                  n=t['counts'].get('node',0)
+                  if n!=m['nodes']: mismatches.append(dict(fen=r['fen'],uci=m['nodes'],trace=n))
+                  stop['depth48' if t['last_depth']>=48 else 'node_budget' if n>=1048576 else 'other_or_unresolved']+=1
+              else: stop['missing_trace']+=1
+              if m['regret']>=100 or r['fen'] in targets:
+                  findings.append(dict(fen=r['fen'],played=r['move'],oracle=m['oracle'],regret=m['regret'],nodes=m['nodes'],phases=m['phases'],scores=m['scores'],trace=t,opponent_reply=raw[i+1]['move'] if i+1<len(raw) and raw[i+1]['fen']==after.fen() else None))
+              # Detect material investment over the next opponent reply, then later loss of compensation.
+              if i+1<len(raw) and raw[i+1]['fen']==after.fen():
+                  after.push_uci(raw[i+1]['move'])
+                  loss=(material(b,b.turn)-material(b,not b.turn))-(material(after,b.turn)-material(after,not b.turn))
+                  if loss>=200 and m['regret']<=80:
+                      later=[]
+                      for k in range(i+2,min(i+13,len(raw)),2):
+                          if raw[k]['core_white']!=r['core_white']: break
+                          x=report['moves'][k]
+                          if x['regret']>=150: later.append(dict(offset=k-i,fen=x['fen'],played=x['played'],oracle=x['oracle'],regret=x['regret']))
+                      sacrifices.append(dict(fen=r['fen'],move=r['move'],material_loss=loss,initial_regret=m['regret'],later_errors=later))
+          summary=dict(moves=len(raw),stop_indicators=dict(stop),node_mismatches=len(mismatches),findings=len(findings),sacrifice_candidates=len(sacrifices),sacrifices_with_later_errors=sum(bool(x['later_errors']) for x in sacrifices))
+          print(json.dumps(summary,indent=2))
+          json.dump(dict(summary=summary,findings=findings,sacrifices=sacrifices,node_mismatches=mismatches),open('causal.json','w'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: causal-${{ matrix.pair }}
+          path: causal.json

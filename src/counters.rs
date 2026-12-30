@@ -21,12 +21,6 @@ impl Counters {
         self.0[worker].0[index].fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Node-budget checks need only the first counter.
-    #[inline]
-    pub fn nodes(&self) -> u64 {
-        self.0.iter().map(|shard| shard.0[0].load(Ordering::Relaxed)).sum()
-    }
-
     pub fn values(&self) -> (u64, u64) {
         self.0.iter().fold((0, 0), |(a, b), shard| {
             (
@@ -66,7 +60,6 @@ mod tests {
                 });
             });
         assert_eq!(counters.values(), (10000, 5000));
-        assert_eq!(counters.nodes(), 10000);
         counters.clear();
         assert_eq!(counters.values(), (0, 0));
     }

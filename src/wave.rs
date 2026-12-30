@@ -334,45 +334,22 @@ fn transfer(b: &Board, from: usize, to: usize, side: i8) -> Transfer {
 fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
     let f = file_of(to);
     let r = rank_of(to);
-    let own = if side > 0 { 0 } else { 1 };
-    // Pawn and knight masses are strictly below every sliding source.
-    // Resolve these classes before visiting rays. Preserve mirrored tie order.
+    let mut sources = [0u8; 32];
+    let mut count = 0usize;
     for df in [-1, 1] {
         let (nf, nr) = (f + df, r - side);
-        if inside(nf, nr) {
-            let from = sq_of(nf, nr);
-            if b.sq[from] == side * PAWN {
-                let t = transfer(b, from, to, side);
-                if !t.board.attacked(t.board.ksq[own] as usize, -side) {
-                    return Some(t);
+        if inside(nf, nr) && b.sq[sq_of(nf, nr)] == side * PAWN {
+            sources[count] = sq_of(nf, nr) as u8;
+            count += 1;
+        }
+    }
+    for (table, kind) in [(&JUMPS[to], KNIGHT), (&RAYS[to], KING)] {
+        for path in table {
+            if let Some(&from) = path.squares().first() {
+                if b.sq[from as usize] == side * kind {
+                    sources[count] = from;
+                    count += 1;
                 }
-            }
-        }
-    }
-    let mut knights = [0u8; 8];
-    let mut nk = 0;
-    for path in &JUMPS[to] {
-        if let Some(&from) = path.squares().first() {
-            if b.sq[from as usize] == side * KNIGHT {
-                knights[nk] = from;
-                nk += 1;
-            }
-        }
-    }
-    knights[..nk].sort_unstable_by_key(|&from| if side > 0 { from } else { from ^ 56 });
-    for &from in &knights[..nk] {
-        let t = transfer(b, from as usize, to, side);
-        if !t.board.attacked(t.board.ksq[own] as usize, -side) {
-            return Some(t);
-        }
-    }
-    let mut sources = [0u8; 16];
-    let mut count = 0usize;
-    for path in &RAYS[to] {
-        if let Some(&from) = path.squares().first() {
-            if b.sq[from as usize] == side * KING {
-                sources[count] = from;
-                count += 1;
             }
         }
     }
@@ -393,6 +370,7 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
             }
         }
     }
+    let own = if side > 0 { 0 } else { 1 };
     let order = |from: u8| {
         let p = b.sq[from as usize].abs();
         let mass = if p == KING {
@@ -403,7 +381,7 @@ fn incident(b: &Board, to: usize, side: i8) -> Option<Transfer> {
         // Одинаковый порядок при зеркальном отражении с заменой цветов.
         (mass as u16, if side > 0 { from } else { from ^ 56 })
     };
-    let mut keys = [(0u16, 0u8); 16];
+    let mut keys = [(0u16, 0u8); 32];
     for i in 0..count { keys[i] = order(sources[i]); }
     for i in 0..count {
         let mut lightest = i;
@@ -642,23 +620,25 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
 
     let mut npm = 0.0f32;
     let mut mat = [0.0f32; 2];
-    let wk = b.ksq[0] as usize;
-    let bk = b.ksq[1] as usize;
-
-    let mut direct_control = [0.0; 64];
-    let mut support_at = [0.0f32; 64];
-    // 1) масса + контроль пространства + давление вокруг королей
     for s in 0..64usize {
-        let charge = w.charge[s];
-        e.mass += charge;
         let p = b.sq[s].abs();
         if p >= PAWN && p <= QUEEN {
-            let m = charge.abs();
+            let m = MASS[(p - 1) as usize];
             mat[if b.sq[s] > 0 { 0 } else { 1 }] += m;
             if p >= KNIGHT {
                 npm += m;
             }
         }
+    }
+    let phase = (npm / 6400.0).min(1.0);
+
+    let wk = b.ksq[0] as usize;
+    let bk = b.ksq[1] as usize;
+
+    let mut direct_control = [0.0; 64];
+    // 1) масса + контроль пространства + давление вокруг королей
+    for s in 0..64usize {
+        e.mass += w.charge[s];
         let diff =
             sat(w.amp[0][s] + 0.2 * w.latent[0][s]) - sat(w.amp[1][s] + 0.2 * w.latent[1][s]);
         e.control += ps.k_control * (0.4 + t.centre[s]) * diff;
@@ -667,15 +647,10 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         // вид центру притягивать короля за счёт собственных активных фигур.
         let white = sat(w.amp[0][s]);
         let black = sat(w.amp[1][s]);
-        if ps.spectral > 0.0 {
-            direct_control[s] = white - black;
-        }
-        support_at[s] = if b.sq[s] > 0 { white } else { black };
+        direct_control[s] = white - black;
         e.king += ps.k_king
             * (white / (1.0 + black) * t.zone[bk][s] - black / (1.0 + white) * t.zone[wk][s]);
     }
-
-    let phase = (npm / 6400.0).min(1.0);
 
     // 1б) «окно побега» короля: волна противника у короля и свободные клетки вокруг него
     let mut freec = [8i32; 2];
@@ -721,7 +696,7 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
                 sign * t.centre[s] * (ps.king_activity * (1.0 - phase) - ps.king_shelter * phase);
             continue;
         }
-        let support = support_at[s];
+        let support = sat(w.amp[c][s]);
         e.placement += sign
             * (ps.relief * t.inverse_mass[(p.abs() - 1) as usize] * t.centre[s]
                 + ps.cohesion * t.support_mass[(p.abs() - 1) as usize] * support);
@@ -806,6 +781,9 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         + e.mobility
         + e.spectral
         + e.resonance;
+    if crate::trace::enabled() {
+        crate::trace::event(format_args!("field\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{:?}",b.hash,w.charge,w.amp,w.latent,w.hits,w.raw_hits,w.king_shadow,w.mobility,w.pin,w.shield,e));
+    }
     (w, e)
 }
 

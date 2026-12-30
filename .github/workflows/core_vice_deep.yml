@@ -1,0 +1,83 @@
+name: Core selfplay deep audit
+on:
+  push:
+    branches: [experiment/sol62-cheap-nodes]
+    paths: [.github/workflows/core_vice_deep.yml]
+  workflow_dispatch:
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 66f41c24c3bb439c8e5c95a516538a12d1944dc5
+      - run: |
+          cargo build --release --features core
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          pip install python-chess
+      - name: Match and independent audit
+        env:
+          PAIR: ${{ matrix.pair }}
+        run: |
+          mkdir -p audit
+          python -u - <<'PY'
+          import chess, chess.engine, chess.pgn, random, os, logging, gzip, json, time
+          logging.basicConfig(filename='audit/uci.log',level=logging.DEBUG)
+          pair=int(os.environ['PAIR'])
+          N=1048576
+          core=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='audit/core-trace.tsv'))
+          vice=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='audit/core-b-trace.tsv'))
+          sf=chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish',timeout=600)
+          for e in (core,vice,sf):
+              e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
+          print(core.id,vice.id,sf.id,flush=True)
+          rng=random.Random(62000+pair)
+          opening=chess.Board()
+          for _ in range(6):
+              moves=[m for m in opening.legal_moves if not opening.is_capture(m) and not opening.gives_check(m)]
+              opening.push(rng.choice(moves))
+          def enc(d):
+              return {k:([m.uci() for m in v] if k=='pv' else str(v) if k=='score' else v) for k,v in d.items()}
+          with gzip.open('audit/moves.jsonl.gz','wt') as f, open('audit/games.pgn','w') as p:
+              for color in (chess.WHITE,chess.BLACK):
+                  b=opening.copy()
+                  game=chess.pgn.Game.from_board(b)
+                  game.headers['White']='Core' if color else 'Core-B'
+                  game.headers['Black']='Core-B' if color else 'Core'
+                  node=game.end()
+                  token=object()
+                  while not b.is_game_over(claim_draw=True) and b.ply()<400:
+                      e=core if b.turn==color else vice
+                      start=time.monotonic()
+                      phases=[]
+                      with e.analysis(b,chess.engine.Limit(nodes=N),game=token) as a:
+                          for info in a: phases.append(enc(info))
+                          move=a.wait().move
+                      elapsed=time.monotonic()-start
+                      assert move in b.legal_moves
+                      best=sf.analyse(b,chess.engine.Limit(nodes=N))
+                      played=sf.analyse(b,chess.engine.Limit(nodes=N),root_moves=[move])
+                      row=dict(pair=pair,core_white=color,side='A' if b.turn==color else 'B',fen=b.fen(),engine=e.id,move=move.uci(),seconds=elapsed,phases=phases,oracle_best=enc(best),oracle_played=enc(played))
+                      f.write(json.dumps(row,default=str)+'\n'); f.flush()
+                      print(pair,color,b.ply(),move,phases[-1] if phases else {},flush=True)
+                      b.push(move); node=node.add_variation(move)
+                  game.headers['Result']=b.result(claim_draw=True)
+                  game.headers['Termination']='rules' if b.is_game_over(claim_draw=True) else 'ply limit; unfinished'
+                  print(game,file=p,end='\n\n');p.flush()
+                  print('RESULT',pair,color,game.headers['Result'],flush=True)
+          for e in (core,vice,sf): e.quit()
+          PY
+      - if: always()
+        run: |
+          for f in audit/*trace.tsv; do if [ -f "$f" ]; then gzip -1 "$f"; fi; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-pair-${{ matrix.pair }}
+          path: audit/
