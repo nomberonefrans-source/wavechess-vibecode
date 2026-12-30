@@ -255,7 +255,7 @@ fn settle_with_moves(
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
-    let base = e.total * mover as f32;
+    let base = (e.total + experimental_field(b, &w)) * mover as f32;
     let mut loss = 0.0f32;
     // Только осуществимые захваты: при шахе возможны и взятие шахующей фигуры,
     // и перекрытие луча с захватом другой фигуры. Псевдоударов недостаточно.
@@ -1984,5 +1984,46 @@ mod tests {
         let r = run(&b, &[b.hash], 1, 1, 0);
         assert_eq!(r.best.to_uci(), "a1a8");
         assert_eq!(r.score, MATE - 1);
+    }
+}
+
+fn orthogonal_neighbors(s:usize)->[Option<usize>;4] {
+    [if s%8>0 {Some(s-1)}else{None},if s%8<7 {Some(s+1)}else{None},
+     if s>=8 {Some(s-8)}else{None},if s<56 {Some(s+8)}else{None}]
+}
+fn experimental_field(b:&Board,w:&wave::WaveField)->f32 {
+    let mut score = 0.0;
+    for c in 0..2 {
+        let mut seen = [false;64];
+        let mut largest = 0usize;
+        for s in 0..64 {
+            if seen[s] || w.amp[c][s] <= w.amp[1-c][s] { continue; }
+            let mut queue = [0usize;64]; queue[0]=s; seen[s]=true;
+            let (mut head,mut tail)=(0,1);
+            while head<tail {
+                let t=queue[head]; head+=1;
+                for u in orthogonal_neighbors(t).into_iter().flatten() {
+                    if !seen[u] && w.amp[c][u]>w.amp[1-c][u] {
+                        seen[u]=true; queue[tail]=u; tail+=1;
+                    }
+                }
+            }
+            largest=largest.max(tail);
+        }
+        score += if c==0 { 3.0*largest as f32 } else { -3.0*largest as f32 };
+    }
+    score
+}
+#[cfg(test)]
+mod experimental_field_tests {
+    use super::*;
+    #[test] fn mirrored_field() {
+        let b=Board::from_fen("4k3/8/2n5/3p4/4P3/2B5/8/4K3 w - - 0 1").unwrap();
+        let m=b.mirrored();
+        let (w,_)=wave::analyze_with(&b,&Ps::load());
+        let (v,_)=wave::analyze_with(&m,&Ps::load());
+        let a=experimental_field(&b,&w); let z=experimental_field(&m,&v);
+        assert!(a.is_finite() && z.is_finite());
+        assert!((a+z).abs()<0.01);
     }
 }
