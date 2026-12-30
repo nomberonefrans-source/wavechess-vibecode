@@ -1150,59 +1150,55 @@ impl Searcher {
     fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
         let scores: Vec<i32> = chains.iter().map(|c| self.chain_score(c, hint)).collect();
         let ng = chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1;
-        #[derive(Default)]
-        struct Group {
-            weighted: f64,
-            mass: f64,
-            confidence: f64,
-            risk: f64,
-            floor: i32,
-            rep: usize,
-            count: usize,
-        }
-        let mut groups: Vec<Group> = (0..ng).map(|_| Group::default()).collect();
+        let mut weighted=vec![0.0f64;ng];
+        let mut mass=vec![0.0f64;ng];
+        let mut confidence=vec![0.0f64;ng];
+        let mut risk=vec![0.0f64;ng];
+        let mut floor=vec![0i32;ng];
+        let mut rep=vec![0usize;ng];
+        let mut count=vec![0usize;ng];
         let tau = Ps::load().risk_tau as f64;
         for (i, c) in chains.iter().enumerate() {
-            let group = &mut groups[c.grp];
-            if group.count == 0 || c.w > chains[group.rep].w {
-                group.rep = i;
+            let g = c.grp;
+            if count[g] == 0 || c.w > chains[rep[g]].w {
+                rep[g] = i;
             }
-            if group.count == 0 || scores[i] < group.floor {
-                group.floor = scores[i];
+            if count[g] == 0 || scores[i] < floor[g] {
+                floor[g] = scores[i];
             }
-            group.weighted += c.w * scores[i] as f64;
-            group.mass += c.w;
-            group.confidence += c.w * c.confidence as f64;
-            group.count += 1;
+            weighted[g] += c.w * scores[i] as f64;
+            mass[g] += c.w;
+            confidence[g] += c.w * c.confidence as f64;
+            count[g] += 1;
         }
         for (i, c) in chains.iter().enumerate() {
-            let group = &mut groups[c.grp];
+            let g = c.grp;
             if tau > 0.0 && c.s0.abs() < MATE_BOUND {
                 // Shift the exponent by a common reference to avoid overflow.
-                group.risk += c.w * (((group.floor - scores[i]) as f64) / tau).exp();
+                risk[g] += c.w * (((floor[g] - scores[i]) as f64) / tau).exp();
             } else {
-                let deficit = (group.weighted / group.mass - scores[i] as f64).max(0.0);
-                group.risk += c.w * deficit * deficit;
+                let deficit = (weighted[g] / mass[g] - scores[i] as f64).max(0.0);
+                risk[g] += c.w * deficit * deficit;
             }
         }
         let mut ranked = Vec::with_capacity(ng);
-        for group in &groups {
-            if group.count == 0 {
+        for g in 0..ng {
+            if count[g] == 0 {
                 continue;
             }
-            let mut score = if tau > 0.0 && chains[group.rep].s0.abs() < MATE_BOUND {
-                group.floor as f64 - tau * (group.risk.ln() - group.mass.ln())
+            let mut score = if tau > 0.0 && chains[rep[g]].s0.abs() < MATE_BOUND {
+                floor[g] as f64 - tau * (risk[g].ln() - mass[g].ln())
             } else {
-                group.weighted / group.mass - 0.5 * (group.risk / group.mass).sqrt()
+                weighted[g] / mass[g] - 0.5 * (risk[g] / mass[g]).sqrt()
             };
-            let root = &chains[group.rep];
+            let root = &chains[rep[g]];
             if let Some(&front) = self.front.get(root.grp) {
                 if score.abs() < MATE_BOUND as f64 && root.s0.abs() < MATE_BOUND {
                     let drop = (root.s0 as f64 - front as f64).max(0.0);
                     score = (score - Ps::load().reflect as f64 * drop).max(-20000.0);
                 }
             }
-            ranked.push((score.round() as i32, group.rep));
+            ranked.push((score.round() as i32, rep[g]));
         }
         let order = |a: &(i32, usize), b: &(i32, usize)| {
             b.0.cmp(&a.0).then(chains[a.1].grp.cmp(&chains[b.1].grp))
@@ -1220,8 +1216,8 @@ impl Searcher {
                 depth: chains[i].moves.len() as i32,
                 pv: chains[i].moves.clone(),
                 local_energy: chains[i].s0,
-                confidence: (groups[chains[i].grp].confidence / groups[chains[i].grp].mass) as f32,
-                replies: groups[chains[i].grp].count,
+                confidence: (confidence[chains[i].grp] / mass[chains[i].grp]) as f32,
+                replies: count[chains[i].grp],
             })
             .collect()
     }
