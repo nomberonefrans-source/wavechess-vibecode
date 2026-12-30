@@ -1428,16 +1428,6 @@ impl Searcher {
             });
             self.front = front;
         }
-        if root_complete && !root.in_check() {
-            self.focus(&mut chains, hint);
-        }
-        // Begin each budget-limited pass with the most energetic root front.
-        let peak = chains.iter().map(|c| c.s0).max().unwrap();
-        chains.sort_by_key(|c| std::cmp::Reverse(c.s0));
-        let mut priority = vec![0; legal.n];
-        for (rank, c) in chains.iter().enumerate() {
-            priority[c.grp] = rank;
-        }
         let mut depth = 1;
         let mut best_lines = self.make_lines(&chains, nvar, depth, hint);
         if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
@@ -1445,100 +1435,75 @@ impl Searcher {
             self.emit_uci(depth, &best_lines);
         }
 
-        // Дальше цепочки растут по полуходу за итерацию. Прерванная группа корня сохраняет последнюю полную фазу.
-        loop {
+        // Independent root fronts: advance one complete local phase at a time.
+        // Terminal particles remain in the ensemble, but are never scheduled.
+        let mut visits = vec![0usize; legal.n];
+        let mut epoch = 0usize;
+        let reason = loop {
             let top = best_lines[0].score;
-            if top > MATE_BOUND || top < -MATE_BOUND {
-                break;
+            if top.abs() > MATE_BOUND { break "mate_score"; }
+            if !root_complete { break "incomplete_root"; }
+            if self.stop_now() { break "budget_or_stop"; }
+            let ranked = self.make_lines(&chains, usize::MAX, depth, hint);
+            let mut eligible = vec![false; legal.n];
+            let mut local_depth = vec![usize::MAX; legal.n];
+            for c in &chains {
+                if c.done.is_none() && c.moves.len() < max_depth as usize {
+                    eligible[c.grp] = true;
+                    local_depth[c.grp] = local_depth[c.grp].min(c.moves.len());
+                }
             }
-            if depth >= max_depth {
-                break;
+            // Aging prevents permanent starvation; uncertainty and score gap
+            // determine which front receives the next atomic phase.
+            let mut selected = None;
+            let mut best_priority = f64::NEG_INFINITY;
+            for line in &ranked {
+                let g = chains.iter().find(|c| c.mv == line.pv[0]).unwrap().grp;
+                if !eligible[g] { continue; }
+                let gap = (ranked[0].score as f64 - line.score as f64).max(0.0);
+                let uncertainty = 1.0 - line.confidence.clamp(0.0, 1.0) as f64;
+                let p = (1.0 + uncertainty) / (1.0 + gap / 100.0)
+                    + (epoch.saturating_sub(visits[g]) as f64).sqrt() / 8.0;
+                if p > best_priority { best_priority = p; selected = Some(g); }
             }
-            if !root_complete || chains.iter().all(|c| !c.active) {
-                break;
-            }
-            if self.stop_now() {
-                break;
-            }
+            let Some(g) = selected else { break "fronts_exhausted_or_depth"; };
             let ps = Ps::load();
             let rk = (ps.reply_k as usize).clamp(1, 8);
             let tau = ps.reply_tau.clamp(1.0, 1000.0);
             let particles = (ps.particles as usize).clamp(1, 64);
-            if depth % 2 == 1 && rk > 1 && (depth == 1 || particles > rk) {
-                let br: Vec<Option<Vec<Chain>>> = par_map(chains.len(), threads, |i| {
-                    let c = &chains[i];
-                    // Amplitude falls with the root energy gap and the mass
-                    // already assigned to this trajectory. Keep one carrier
-                    // even for a low-amplitude front.
-                    let amp = ((c.s0 - peak) as f64 / (2.0 * tau as f64)).exp() * c.w.sqrt();
-                    let width = 1 + ((rk - 1) as f64 * amp).round() as usize;
-                    self.branch(c, &game, width.min(rk), tau)
-                });
-                let complete = br.iter().all(|x| x.is_some());
-                // Завершённые ответы одного корня публикуются вместе.
-                // Дедлайн другой группы больше не уничтожает готовую работу.
-                let mut ready = vec![true; legal.n];
-                for (i, bundle) in br.iter().enumerate() {
-                    if bundle.is_none() {
-                        ready[chains[i].grp] = false;
-                    }
+            let indices: Vec<usize> = chains.iter().enumerate()
+                .filter(|(_, c)| c.grp == g && c.done.is_none() && c.moves.len() == local_depth[g])
+                .map(|(i, _)| i).collect();
+            let bundles = par_map(indices.len(), threads, |j| {
+                let mut c = chains[indices[j]].clone();
+                c.active = true;
+                if c.moves.len() % 2 == 1 && rk > 1 {
+                    self.branch(&c, &game, rk, tau)
+                } else {
+                    self.extend(&c, &game, tau).map(|n| vec![n])
                 }
-                chains = br
-                    .into_iter()
-                    .enumerate()
-                    .flat_map(|(i, bundle)| {
-                        if ready[chains[i].grp] {
-                            bundle.unwrap()
-                        } else {
-                            vec![chains[i].clone()]
-                        }
-                    })
-                    .collect();
-                chains = Self::compress(chains, particles.max(rk));
-                chains.sort_by_key(|c| priority[c.grp]);
-                if !complete {
-                    best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
-                    if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
-                    break;
-                }
-            } else {
-                let ext: Vec<Option<Chain>> = par_map(chains.len(), threads, |i| {
-                    self.extend(&chains[i], &game, tau)
-                });
-                let complete = ext.iter().all(|x| x.is_some());
-                let mut ready = vec![true; legal.n];
-                for (i, next) in ext.iter().enumerate() {
-                    if next.is_none() {
-                        ready[chains[i].grp] = false;
-                    }
-                }
-                chains = ext
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, next)| {
-                        if ready[chains[i].grp] {
-                            next.unwrap()
-                        } else {
-                            chains[i].clone()
-                        }
-                    })
-                    .collect();
-                if !complete {
-                    best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
-                    if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
-                    break;
-                }
+            });
+            if bundles.iter().any(|x| x.is_none()) { break "interrupted_front"; }
+            let mut replace = vec![false; chains.len()];
+            for i in indices { replace[i] = true; }
+            let mut next = Vec::new();
+            for (i, c) in chains.into_iter().enumerate() {
+                if !replace[i] { next.push(c); }
             }
-            depth += 1;
-            if depth == 3 {
-                self.focus(&mut chains, hint);
-            }
+            next.extend(bundles.into_iter().flatten().flatten());
+            chains = Self::compress(next, particles.max(rk));
+            epoch += 1;
+            visits[g] = epoch;
+            depth = chains.iter().map(|c| c.moves.len() as i32).max().unwrap_or(1);
             best_lines = self.make_lines(&chains, nvar, depth, hint);
-            if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
-            if self.report == Report::Uci {
-                self.emit_uci(depth, &best_lines);
+            if crate::trace::enabled() {
+                for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",c.moves.len(),c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); }
+                crate::trace::flush();
             }
-        }
+            if self.report == Report::Uci { self.emit_uci(depth, &best_lines); }
+        };
+        if crate::trace::enabled() { crate::trace::event(format_args!("stop_reason\t{}\t{}", reason, self.counter.values().0)); }
+        if self.report == Report::Uci { println!("info string wave stop {}", reason); }
 
         result.best = best_lines[0].pv[0];
         result.score = best_lines[0].score;
