@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let dist=|a:usize,b:usize|((group[a].phases.minimum-group[b].phases.minimum) as f64).abs()+if group[a].board.hash==group[b].board.hash{0.0}else{30.0};let mut med:Vec<usize>=(0..slots).map(|i|i*group.len()/slots).collect();for _ in 0..3{let mut clusters=vec![Vec::new();slots];for i in 0..group.len(){let j=(0..slots).min_by(|&a,&b|dist(i,med[a]).total_cmp(&dist(i,med[b]))).unwrap();clusters[j].push(i);}for j in 0..slots{if let Some(&m)=clusters[j].iter().min_by(|&&a,&&b|{let cost=|k|clusters[j].iter().map(|&i|group[i].w*dist(i,k)).sum::<f64>();cost(a).total_cmp(&cost(b))}){med[j]=m;}}}let mut mass=vec![0.0;slots];for i in 0..group.len(){let j=(0..slots).min_by(|&a,&b|dist(i,med[a]).total_cmp(&dist(i,med[b]))).unwrap();mass[j]+=group[i].w;}for(j,w)in mass.into_iter().enumerate(){if w>0.0{let mut c=group[med[j]].clone();c.w=w;result.push(c);}}
         }
         result
     }
