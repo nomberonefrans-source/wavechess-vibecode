@@ -25,7 +25,7 @@ jobs:
           git -C /tmp/vice rev-parse HEAD
           find /tmp/vice/Vice11 -name '*.c'
           cd /tmp/vice/Vice11/src
-          gcc -O3 -fcommon -pthread *.c -lm -o /tmp/vice-engine
+          gcc -std=gnu99 -O3 -fcommon -pthread *.c -lm -o /tmp/vice-engine
       - name: Match and independent audit
         env:
           PAIR: ${{ matrix.pair }}
