@@ -506,9 +506,9 @@ struct Chain {
     mv: Move,
     s0: i32,
     optimism: f32,
-    moves: Vec<Move>,
+    moves: std::sync::Arc<Vec<Move>>,
     board: Board,
-    hashes: Vec<u64>,
+    hashes: std::sync::Arc<Vec<u64>>,
     phases: Phases,
     done: Option<End>,
     grp: usize,
@@ -811,8 +811,8 @@ impl Searcher {
         let ply = c.moves.len() + 1;
         let sign = if ply % 2 == 1 { 1 } else { -1 };
         n.board = c.board.make(cand.mv);
-        n.moves.push(cand.mv);
-        n.hashes.push(n.board.hash);
+        std::sync::Arc::make_mut(&mut n.moves).push(cand.mv);
+        std::sync::Arc::make_mut(&mut n.hashes).push(n.board.hash);
         // Доверие затухает при неоднозначных продолжениях. Это вес
         // наблюдаемой фазы, а не условие преждевременного обрыва расчёта.
         n.confidence *= if sign < 0 {
@@ -835,8 +835,8 @@ impl Searcher {
             });
             if let Some(mate) = mating_step(&n.board) {
                 n.board = n.board.make(mate);
-                n.moves.push(mate);
-                n.hashes.push(n.board.hash);
+                std::sync::Arc::make_mut(&mut n.moves).push(mate);
+                std::sync::Arc::make_mut(&mut n.hashes).push(n.board.hash);
             }
         } else {
             n.phases.push(n.s0, sign * cand.val, n.confidence);
@@ -1218,7 +1218,7 @@ impl Searcher {
             .map(|&(score, i)| Line {
                 score,
                 depth: chains[i].moves.len() as i32,
-                pv: chains[i].moves.clone(),
+                pv: chains[i].moves.as_ref().clone(),
                 local_energy: chains[i].s0,
                 confidence: (groups[chains[i].grp].confidence / groups[chains[i].grp].mass) as f32,
                 replies: groups[chains[i].grp].count,
@@ -1395,9 +1395,9 @@ impl Searcher {
                 mv: c.mv,
                 s0,
                 optimism: c.optimism,
-                moves: vec![c.mv],
+                moves: std::sync::Arc::new(vec![c.mv]),
                 board: nb,
-                hashes: vec![nb.hash],
+                hashes: std::sync::Arc::new(vec![nb.hash]),
                 phases: Phases::new(s0),
                 done,
                 grp: chains.len(),
@@ -1544,7 +1544,7 @@ impl Searcher {
         result.score = best_lines[0].score;
         result.depth = best_lines[0].depth;
         result.lines = best_lines;
-        result.continuations = chains.iter().map(|c| c.moves.clone()).collect();
+        result.continuations = chains.iter().map(|c| c.moves.as_ref().clone()).collect();
         result.nodes = self.counter.values().0;
         result.elapsed_ms = self.start.elapsed().as_millis() as u64;
         if self.report == Report::Uci {
@@ -1668,9 +1668,9 @@ mod tests {
             mv,
             s0: value,
             optimism: 1.0,
-            moves: vec![mv],
+            moves: std::sync::Arc::new(vec![mv]),
             board: b,
-            hashes: vec![b.hash],
+            hashes: std::sync::Arc::new(vec![b.hash]),
             phases: Phases::new(value),
             done: None,
             grp,
@@ -1931,9 +1931,9 @@ mod tests {
             mv,
             s0: -900,
             optimism: 1.0,
-            moves: vec![mv; 8],
+            moves: std::sync::Arc::new(vec![mv; 8]),
             board: b,
-            hashes: vec![],
+            hashes: std::sync::Arc::new(vec![]),
             phases: phases_with(-900, &[-900; 3]),
             done: Some(End::Draw),
             grp: 0,
@@ -1949,7 +1949,7 @@ mod tests {
         let s = Searcher::new(&cfg, Arc::new(AtomicBool::new(false)));
         assert!(s.chain_score(&c, Move::NONE) < -700);
         let mut terminal = c.clone();
-        terminal.moves.truncate(1);
+        std::sync::Arc::make_mut(&mut terminal.moves).truncate(1);
         assert_eq!(s.chain_score(&terminal, Move::NONE), 0);
     }
 
