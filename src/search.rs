@@ -255,7 +255,7 @@ fn settle_with_moves(
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
-    let base = e.total * mover as f32;
+    let base = (e.total + experimental_dynamics(b, &w)) * mover as f32;
     let mut loss = 0.0f32;
     // Только осуществимые захваты: при шахе возможны и взятие шахующей фигуры,
     // и перекрытие луча с захватом другой фигуры. Псевдоударов недостаточно.
@@ -1986,3 +1986,14 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn field_neighbors(s:usize)->impl Iterator<Item=usize>{
+ [if s%8>0{Some(s-1)}else{None},if s%8<7{Some(s+1)}else{None},if s>=8{Some(s-8)}else{None},if s<56{Some(s+8)}else{None}].into_iter().flatten()
+}
+fn field_value(b:&Board,u:&[[f32;64];2])->f32{
+ let mut v=0.0;
+ for s in 0..64{let p=b.sq[s];if p==0{continue;}let c=if p>0{0}else{1};let net=u[c][s]-u[1-c][s];v+=p.signum() as f32*net/(1.0+net.abs());}v*8.0
+}
+
+fn experimental_dynamics(b:&Board,w:&wave::WaveField)->f32{let mut u=w.amp;for _ in 0..3{let old=u;for c in 0..2{for s in 0..64{let x=old[c][s];let upstream=if c==0{s.checked_sub(8)}else{(s+8<64).then_some(s+8)};let adv=upstream.map(|t|if b.sq[t]==0{old[c][t]-x}else{0.0}).unwrap_or(0.0);let lap=field_neighbors(s).map(|t|old[c][t]-x).sum::<f32>();u[c][s]=(x+0.1*lap+0.2*adv).max(0.0);}}}field_value(b,&u)-field_value(b,&w.amp)}
+#[cfg(test)] mod dynamics_tests{use super::*;#[test]fn mirror(){let b=Board::from_fen("4k3/8/2n5/3p4/4P3/2B5/8/4K3 w - - 0 1").unwrap();let m=b.mirrored();let(w,_)=wave::analyze_with(&b,&Ps::load());let(v,_)=wave::analyze_with(&m,&Ps::load());let a=experimental_dynamics(&b,&w);let z=experimental_dynamics(&m,&v);assert!(a.is_finite()&&z.is_finite()&&(a+z).abs()<0.01);}}
