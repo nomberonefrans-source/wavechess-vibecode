@@ -1142,7 +1142,7 @@ impl Searcher {
         score.round().clamp(-20000.0, 20000.0) as i32
     }
 
-    fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
+    fn rank_groups(&self, chains: &[Chain], nvar: usize, hint: Move) -> Vec<(i32, usize, f32, usize)> {
         let scores: Vec<i32> = chains.iter().map(|c| self.chain_score(c, hint)).collect();
         let ng = chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1;
         #[derive(Default)]
@@ -1207,36 +1207,42 @@ impl Searcher {
             ranked.truncate(nvar);
         }
         ranked.sort_unstable_by(order);
-        ranked
-            .iter()
-            .take(nvar)
-            .map(|&(score, i)| Line {
+        ranked.into_iter().map(|(score, i)| {
+            let group = &groups[chains[i].grp];
+            (score, i, (group.confidence / group.mass) as f32, group.count)
+        }).collect()
+    }
+
+    fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
+        self.rank_groups(chains, nvar, hint).into_iter()
+            .map(|(score, i, confidence, replies)| Line {
                 score,
                 depth: chains[i].moves.len() as i32,
                 pv: chains[i].moves.clone(),
                 local_energy: chains[i].s0,
-                confidence: (groups[chains[i].grp].confidence / groups[chains[i].grp].mass) as f32,
-                replies: groups[chains[i].grp].count,
-            })
-            .collect()
+                confidence,
+                replies,
+            }).collect()
     }
 
     /// Слабые по энергии корневые траектории сохраняют оценку, но не тратят
     /// время на далёкие фазы. Основные корневые волны сохраняются независимо
     /// от количества запрошенных строк MultiPV.
     fn focus(&self, chains: &mut [Chain], hint: Move) {
-        let ranked = self.make_lines(chains, usize::MAX, 0, hint);
+        let ranked = self.rank_groups(chains, usize::MAX, hint);
         if ranked.len() <= self.cfg.wave_width {
             return;
         }
-        let peak = ranked[0].score;
+        let peak = ranked[0].0;
         let keep = self.cfg.wave_width;
+        let mut active = vec![true; chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1];
+        for (rank, &(score, i, _, _)) in ranked.iter().enumerate() {
+            if rank >= keep && (rank >= 2 * keep || score < peak - 60) {
+                active[chains[i].grp] = false;
+            }
+        }
         for c in chains {
-            let rank = ranked
-                .iter()
-                .position(|l| l.pv[0] == c.mv)
-                .expect("root line");
-            if rank >= keep && (rank >= 2 * keep || ranked[rank].score < peak - 60) {
+            if !active[c.grp] {
                 c.active = false;
             }
         }
