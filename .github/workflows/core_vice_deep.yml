@@ -1,4 +1,4 @@
-name: Core Vice deep audit
+name: Core selfplay deep audit
 on:
   push:
     branches: [experiment/sol62-cheap-nodes]
@@ -21,11 +21,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y stockfish
           pip install python-chess
-          git clone https://github.com/bluefeversoft/vice.git /tmp/vice
-          git -C /tmp/vice rev-parse HEAD
-          find /tmp/vice/Vice11 -name '*.c'
-          cd /tmp/vice/Vice11/src
-          gcc -std=gnu99 -O3 -fcommon -pthread *.c -lm -o /tmp/vice-engine
       - name: Match and independent audit
         env:
           PAIR: ${{ matrix.pair }}
@@ -37,15 +32,11 @@ jobs:
           pair=int(os.environ['PAIR'])
           N=1048576
           core=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='audit/core-trace.tsv'))
-          vice=chess.engine.SimpleEngine.popen_uci('/tmp/vice-engine',timeout=600)
+          vice=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='audit/core-b-trace.tsv'))
           sf=chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish',timeout=600)
           for e in (core,vice,sf):
               e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
           print(core.id,vice.id,sf.id,flush=True)
-          # Refuse a silently ignored node limit.
-          probe=vice.analyse(chess.Board(),chess.engine.Limit(nodes=4096))
-          print('Vice node probe',probe,flush=True)
-          assert 2048 <= probe.get('nodes',0) <= 16384, 'Vice does not honor node limit'
           rng=random.Random(62000+pair)
           opening=chess.Board()
           for _ in range(6):
@@ -57,8 +48,8 @@ jobs:
               for color in (chess.WHITE,chess.BLACK):
                   b=opening.copy()
                   game=chess.pgn.Game.from_board(b)
-                  game.headers['White']='Core' if color else 'Vice'
-                  game.headers['Black']='Vice' if color else 'Core'
+                  game.headers['White']='Core' if color else 'Core-B'
+                  game.headers['Black']='Core-B' if color else 'Core'
                   node=game.end()
                   token=object()
                   while not b.is_game_over(claim_draw=True) and b.ply()<400:
@@ -72,7 +63,7 @@ jobs:
                       assert move in b.legal_moves
                       best=sf.analyse(b,chess.engine.Limit(nodes=N))
                       played=sf.analyse(b,chess.engine.Limit(nodes=N),root_moves=[move])
-                      row=dict(pair=pair,core_white=color,fen=b.fen(),engine=e.id,move=move.uci(),seconds=elapsed,phases=phases,oracle_best=enc(best),oracle_played=enc(played))
+                      row=dict(pair=pair,core_white=color,side='A' if b.turn==color else 'B',fen=b.fen(),engine=e.id,move=move.uci(),seconds=elapsed,phases=phases,oracle_best=enc(best),oracle_played=enc(played))
                       f.write(json.dumps(row,default=str)+'\n'); f.flush()
                       print(pair,color,b.ply(),move,phases[-1] if phases else {},flush=True)
                       b.push(move); node=node.add_variation(move)
@@ -84,7 +75,7 @@ jobs:
           PY
       - if: always()
         run: |
-          if [ -f audit/core-trace.tsv ]; then gzip -1 audit/core-trace.tsv; fi
+          for f in audit/*trace.tsv; do if [ -f "$f" ]; then gzip -1 "$f"; fi; done
       - if: always()
         uses: actions/upload-artifact@v4
         with:
