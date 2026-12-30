@@ -455,6 +455,7 @@ impl Moments {
 
 #[derive(Clone, Copy)]
 struct Phases {
+    experimental_history: Vec<(i32,f32)>,
     complete: Moments,
     pending: Option<(i32, f32)>,
     minimum: i32,
@@ -464,6 +465,7 @@ struct Phases {
 impl Phases {
     fn new(base: i32) -> Self {
         Self {
+            experimental_history: Vec::new(),
             complete: Moments {
                 smooth: base as f32,
                 drawdown: 0.0,
@@ -476,6 +478,7 @@ impl Phases {
     }
 
     fn push(&mut self, base: i32, value: i32, confidence: f32) {
+        self.experimental_history.push((value,confidence));
         self.minimum = self.minimum.min(value);
         if let Some((reply, previous)) = self.pending.take() {
             let mean = 0.5 * (reply + value) as f32;
@@ -1141,6 +1144,7 @@ impl Searcher {
             let excess = (score - observed).clamp(0.0, wave::MASS[3]);
             score -= weight.sqrt() * confidence * excess;
         }
+        score += weight * experimental_logic(c.s0, &c.phases.experimental_history);
         if c.mv == hint {
             score += PLAN_BONUS as f32;
         }
@@ -1986,3 +1990,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_logic(base:i32,history:&[(i32,f32)])->f32{let mut debt=0.0f32;let mut critical=0.0f32;let mut last=base;for &(v,p) in history{debt=(debt+(last-v) as f32*p).max(0.0);critical=critical.max(debt);last=v;} -0.25*critical}
+#[cfg(test)]mod logic_tests{use super::*;#[test]fn finite(){assert!(experimental_logic(0,&[]).is_finite());assert!(experimental_logic(0,&[(-200,0.8),(100,0.5)]).is_finite());}}
