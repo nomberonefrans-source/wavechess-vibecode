@@ -1,0 +1,55 @@
+name: Core Exact equivalence
+on:
+  push:
+    branches: [diagnostics/core-exact-audit]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          git worktree add --detach /tmp/core-base 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490
+          cargo build --release --locked --features core
+          (cd /tmp/core-base && cargo build --release --locked --features core)
+          pip install python-chess
+      - name: Paired deterministic comparison
+        run: |
+          python - <<'PY'
+          import chess, chess.engine, random, time, json, statistics
+          rng=random.Random(623)
+          boards=[chess.Board()]
+          for i in range(64):
+              b=chess.Board()
+              for _ in range(rng.randrange(4,100)):
+                  if b.is_game_over(): break
+                  b.push(rng.choice(list(b.legal_moves)))
+              if not b.is_game_over(): boards.append(b)
+          engines=[chess.engine.SimpleEngine.popen_uci(p) for p in ['/tmp/core-base/target/release/wavechess','target/release/wavechess']]
+          rows=[]
+          try:
+              for e in engines:
+                  e.configure({'Threads':1,'Hash':0,'Opening Variety':0,'Move Overhead':0})
+              for i,b in enumerate(boards):
+                  for n in (1024,4096):
+                      pair=[None,None]
+                      for j in (range(2) if i%2==0 else (1,0)):
+                          t=time.perf_counter_ns()
+                          info=engines[j].analyse(b,chess.engine.Limit(nodes=n),game=object(),multipv=3)
+                          pair[j]={'ns':time.perf_counter_ns()-t,'lines':[{k:str(x.get(k)) for k in ('score','pv','depth','nodes')} for x in info]}
+                      rows.append({'fen':b.fen(),'nodes':n,'base':pair[0],'exact':pair[1],'equal':pair[0]['lines']==pair[1]['lines']})
+          finally:
+              for e in engines: e.quit()
+          with open('equivalence.json','w') as f: json.dump(rows,f,indent=2)
+          print('Cases:',len(rows),'equal:',sum(r['equal'] for r in rows))
+          print('Median paired wall speed ratio:',statistics.median(r['base']['ns']/r['exact']['ns'] for r in rows))
+          assert rows and all(r['equal'] for r in rows)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: equivalence
+          path: equivalence.json
