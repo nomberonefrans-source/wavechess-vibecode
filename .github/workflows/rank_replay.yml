@@ -30,7 +30,7 @@ jobs:
           cargo build --release --features core
           pip install python-chess
           # Filter trace at source via FIFO to avoid retaining large field dumps.
-          for side in A B; do mkfifo rank-$side.pipe; grep -E '^(search|rank|focus_drop)[[:space:]]' rank-$side.pipe > ranks-$side.tsv & done
+          for side in A B; do mkfifo rank-$side.pipe; grep -E '^(search|rank|focus_drop|root_candidate|root_begin|root_scored|root_unfinished)[[:space:]]' rank-$side.pipe > ranks-$side.tsv & done
           python -u - <<'PY'
           import chess,chess.engine,chess.pgn,json,os,gzip
           report=json.load(open('report/report.json'))
@@ -38,8 +38,7 @@ jobs:
           engines={side:chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600,env=dict(os.environ,WAVE_TRACE='rank-'+side+'.pipe')) for side in ('A','B')}
           for e in engines.values(): e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
           results=[]
-          # Preserve game history; separate engine per side in the original
-          # is approximated here by replaying each side in its own pass.
+          # Preserve original game history and independent engine state.
           with open('raw/games.pgn') as f:
               games=[]
               while (g:=chess.pgn.read_game(f)) is not None: games.append(g)
@@ -47,9 +46,14 @@ jobs:
           for g in games:
               b=g.board(); token=object()
               for mv in g.mainline_moves():
+                  if b.ply()<6:
+                      b.push(mv); continue
                   r=raw[idx]; assert r['fen']==b.fen()
-                  result=engines[r['side']].play(b,chess.engine.Limit(nodes=1048576),game=token,info=chess.engine.INFO_ALL)
-                  results.append(dict(fen=b.fen(),original=mv.uci(),replay=result.move.uci(),nodes=result.info.get('nodes'),oracle=report['moves'][idx]['oracle'],side=r['side']))
+                  with engines[r['side']].analysis(b,chess.engine.Limit(nodes=1048576),game=token) as analysis:
+                      for info in analysis: pass
+                      result=analysis.wait()
+                      final_info=analysis.info
+                  results.append(dict(fen=b.fen(),original=mv.uci(),replay=result.move.uci(),nodes=final_info.get('nodes'),oracle=report['moves'][idx]['oracle'],side=r['side']))
                   b.push(mv); idx+=1
           for e in engines.values(): e.quit()
           assert idx==len(raw)
@@ -67,9 +71,11 @@ jobs:
                 if p[0]=='search':
                     i+=1
                     assert selected[i]['fen']==p[2]
-                    selected[i]['history']=[]; selected[i]['drops']=[]
+                    selected[i]['history']=[]; selected[i]['drops']=[]; selected[i]['candidates']=[]
                 elif p[0]=='rank' and i>=0 and p[4] in (selected[i]['oracle'],selected[i]['original'],selected[i]['replay']):
                     selected[i]['history'].append(dict(phase=int(p[1]),nodes=int(p[2]),rank=int(p[3]),move=p[4],score=int(p[5]),local=int(p[6]),reflection=int(p[7]),active=int(p[8]),particles=int(p[9]),mass=float(p[10]),confidence=float(p[11]),length=int(p[12]),representative_score=int(p[13])))
+                elif p[0].startswith('root_') and i>=0:
+                    selected[i]['candidates'].append(p)
                 elif p[0]=='focus_drop' and i>=0:
                     selected[i]['drops'].append(p[1:])
           json.dump(rows,open('rank-report.json','w'))
