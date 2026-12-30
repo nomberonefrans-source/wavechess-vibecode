@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let n=group.len();let mut diag:Vec<f64>=group.iter().map(|c|c.w/total).collect();let mut factors=vec![vec![0.0f64;slots];n];let mut chosen=Vec::new();for k in 0..slots{let Some(j)=(0..n).filter(|i|!chosen.contains(i)).max_by(|&a,&b|diag[a].total_cmp(&diag[b]))else{break;};let pivot=diag[j].max(1e-12).sqrt();chosen.push(j);for i in 0..n{let d=(group[i].phases.minimum-group[j].phases.minimum) as f64/100.0;let sim=(-0.5*d*d).exp()*if group[i].board.hash==group[j].board.hash{1.0}else{0.5};let mut v=(group[i].w*group[j].w).sqrt()/total*sim;for t in 0..k{v-=factors[i][t]*factors[j][t];}factors[i][k]=v/pivot;diag[i]=(diag[i]-factors[i][k].powi(2)).max(0.0);}}let kept=chosen.iter().map(|&i|group[i].w).sum::<f64>();for i in chosen{let mut c=group[i].clone();c.w*=total/kept;result.push(c);}
         }
         result
     }
