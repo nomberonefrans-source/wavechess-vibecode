@@ -2,7 +2,7 @@ name: Chess960 thinking 30
 on:
   push:
     branches: [experiment/core-chess960]
-    paths: ['.github/workflows/chess960_thinking.yml']
+    paths: ['.github/workflows/chess960_thinking.yml', 'src/**']
   workflow_dispatch:
 jobs:
   thinking:
