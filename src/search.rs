@@ -1195,6 +1195,13 @@ impl Searcher {
             } else {
                 group.weighted / group.mass - 0.5 * (group.risk / group.mass).sqrt()
             };
+            if tau > 0.0 && chains[group.rep].s0.abs() < MATE_BOUND {
+                let grp = chains[group.rep].grp;
+                let samples: Vec<(f64,f64)> = chains.iter().zip(scores.iter())
+                    .filter(|(c,_)| c.grp == grp && c.w > 0.0)
+                    .map(|(c,&v)| (v as f64,c.w)).collect();
+                if !samples.is_empty() { score = experimental_risk(&samples); }
+            }
             let root = &chains[group.rep];
             if let Some(&front) = self.front.get(root.grp) {
                 if score.abs() < MATE_BOUND as f64 && root.s0.abs() < MATE_BOUND {
@@ -1984,5 +1991,30 @@ mod tests {
         let r = run(&b, &[b.hash], 1, 1, 0);
         assert_eq!(r.best.to_uci(), "a1a8");
         assert_eq!(r.score, MATE - 1);
+    }
+}
+
+fn mass(xs: &[(f64,f64)]) -> f64 { xs.iter().map(|&(_,w)|w).sum() }
+fn weighted_mean(xs: &[(f64,f64)]) -> f64 { xs.iter().map(|&(x,w)|x*w).sum::<f64>()/mass(xs) }
+fn experimental_risk(xs: &[(f64,f64)]) -> f64 {
+    let mut mu = weighted_mean(xs);
+    for _ in 0..8 {
+        let (a,b) = xs.iter().fold((0.0,0.0), |(a,b), &(x,w)| {
+            let v = w * (80.0 / (x-mu).abs().max(80.0));
+            (a+v*x,b+v)
+        });
+        if b > 0.0 { mu = a/b; }
+    }
+    mu
+}
+#[cfg(test)]
+mod experimental_risk_tests {
+    use super::experimental_risk;
+    #[test] fn constant_distribution() {
+        let x = experimental_risk(&[(100.0,0.25),(100.0,0.75)]);
+        assert!((x-100.0).abs()<1e-8);
+    }
+    #[test] fn finite_mixed_distribution() {
+        assert!(experimental_risk(&[(-200.0,0.1),(50.0,0.9)]).is_finite());
     }
 }
