@@ -1107,10 +1107,11 @@ impl Searcher {
         // раннюю информацию и ослабляет как далёкие выигрыши, так и потери.
         let forecast = delta;
         let mut score = c.s0 as f32 + weight * forecast;
+        let mut risk_charge = 0.0f32;
         if phase_mass > 0.0 {
             // Среднеквадратичный провал энергии: позднее восстановление
             // в одной предположительной линии не стирает ранний риск.
-            score -= weight * 0.35 * (drawdown / phase_mass).sqrt();
+            risk_charge = weight * 0.35 * (drawdown / phase_mass).sqrt();
         }
         if let Some(End::Mate { sign, ply }) = c.done {
             let bonus =
@@ -1129,8 +1130,9 @@ impl Searcher {
         // final forecast still above that early evidence.
         if let Some((observed, confidence)) = c.phases.early_loss {
             let excess = (score - observed).clamp(0.0, wave::MASS[3]);
-            score -= weight.sqrt() * confidence * excess;
+            risk_charge = risk_charge.max(weight.sqrt() * confidence * excess);
         }
+        score -= risk_charge;
         if c.mv == hint {
             score += PLAN_BONUS as f32;
         }
