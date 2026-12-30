@@ -904,7 +904,7 @@ impl Searcher {
             }
         }
         let mut chosen = (0, lead.val);
-        if n > 1 {
+        if n > 1 || std::env::var_os("WAVE_SINGLE_PROBE").is_some() {
             chosen.1 = i32::MIN;
             for &i in &picks[..n] {
                 if self.stop_now() {
@@ -936,10 +936,11 @@ impl Searcher {
         let enemy_king = b.ksq[1 - b.side_idx()] as usize;
         let checks = CheckMap::new(b, b.attacked(enemy_king, b.side));
         let mut seen = [0i32; 257];
+        let full_probe = std::env::var_os("WAVE_FULL_PROBE").is_some();
         seen[0] = value;
         let mut n = 1;
         for &mv in &pseudo.m[..pseudo.n] {
-            if n == seen.len() || (std::env::var_os("WAVE_FULL_PROBE").is_none() && n == 9) {
+            if n == seen.len() || (!full_probe && n == 9) {
                 break;
             }
             let contact = b.sq[mv.to as usize] != 0 || mv.flag == FLAG_EP || mv.promo != 0;
