@@ -255,7 +255,7 @@ fn settle_with_moves(
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
-    let base = e.total * mover as f32;
+    let base = (e.total + experimental_graph(b, &w)) * mover as f32;
     let mut loss = 0.0f32;
     // Только осуществимые захваты: при шахе возможны и взятие шахующей фигуры,
     // и перекрытие луча с захватом другой фигуры. Псевдоударов недостаточно.
@@ -1986,3 +1986,41 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn piece_graph(b:&Board,w:&wave::WaveField)->[u64;64] {
+    let mut g=[0u64;64];
+    for s in 0..64 {
+        let p=b.sq[s]; if p==0 {continue;}
+        let side=p.signum();
+        let mut add=|t:usize| { if b.sq[t]!=0 {g[s]|=1u64<<t;} };
+        match p.abs() {
+            PAWN => { for df in [-1,1] {let f=file_of(s)+df;let r=rank_of(s)+side;if inside(f,r){add(sq_of(f,r));}} },
+            KNIGHT => {for path in &JUMPS[s] {if let Some(&t)=path.squares().first(){add(t as usize);}}},
+            KING => {for path in &RAYS[s] {if let Some(&t)=path.squares().first(){add(t as usize);}}},
+            _ => {for (d,path) in RAYS[s].iter().enumerate() {
+                if p.abs()==BISHOP && d%2==0 || p.abs()==ROOK && d%2==1 {continue;}
+                for &t in path.squares(){if b.sq[t as usize]!=0 {add(t as usize);break;}}
+            }}
+        }
+        // Conservatively omit pinned sources rather than credit illegal defence.
+        if w.pin[s]!=0 {g[s]=0;}
+    }
+    g
+}
+fn graph_targets(mut bits:u64)->impl Iterator<Item=usize> {
+    std::iter::from_fn(move || {if bits==0{return None;}let t=bits.trailing_zeros() as usize;bits&=bits-1;Some(t)})
+}
+
+fn experimental_graph(b:&Board,w:&wave::WaveField)->f32 {let g=piece_graph(b,w);let mut score=0.0;
+    for side in [1i8,-1] {
+        let own:u64=(0..64).filter(|&s|b.sq[s].signum()==side).fold(0,|a,s|a|(1u64<<s));
+        let n=own.count_ones() as f32; if n==0.0{continue;}
+        let mut rank=[0.0f32;64];for s in graph_targets(own){rank[s]=1.0/n;}
+        for _ in 0..5 {
+            let mut next=[0.0f32;64];let mut dangling=0.0;
+            for s in graph_targets(own){let edges=g[s]&own;let k=edges.count_ones();if k==0{dangling+=rank[s];}else{for t in graph_targets(edges){next[t]+=0.85*rank[s]/k as f32;}}}
+            for s in graph_targets(own){next[s]+=(0.15+0.85*dangling)/n;}rank=next;
+        }
+        for s in graph_targets(own){if b.sq[s].abs()!=KING{score+=side as f32*0.15*wave::MASS[(b.sq[s].abs()-1) as usize]*(rank[s]-1.0/n);}}
+    }score}
+#[cfg(test)] mod experimental_graph_tests {use super::*;#[test] fn mirrored(){let b=Board::from_fen("4k3/8/2n5/3p4/4P3/2B5/8/4K3 w - - 0 1").unwrap();let m=b.mirrored();let (w,_)=wave::analyze_with(&b,&Ps::load());let(v,_)=wave::analyze_with(&m,&Ps::load());assert!((experimental_graph(&b,&w)+experimental_graph(&m,&v)).abs()<0.01);}}
