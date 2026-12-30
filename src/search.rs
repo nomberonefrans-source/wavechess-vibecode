@@ -1467,58 +1467,22 @@ impl Searcher {
                     let width = 1 + ((rk - 1) as f64 * amp).round() as usize;
                     self.branch(c, &game, width.min(rk), tau)
                 });
-                let complete = br.iter().all(|x| x.is_some());
-                // Завершённые ответы одного корня публикуются вместе.
-                // Дедлайн другой группы больше не уничтожает готовую работу.
-                let mut ready = vec![true; legal.n];
-                for (i, bundle) in br.iter().enumerate() {
-                    if bundle.is_none() {
-                        ready[chains[i].grp] = false;
-                    }
-                }
-                chains = br
-                    .into_iter()
-                    .enumerate()
-                    .flat_map(|(i, bundle)| {
-                        if ready[chains[i].grp] {
-                            bundle.unwrap()
-                        } else {
-                            vec![chains[i].clone()]
-                        }
-                    })
-                    .collect();
-                chains = Self::compress(chains, particles.max(rk));
-                chains.sort_by_key(|c| priority[c.grp]);
-                if !complete {
-                    best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
+                // Publish only a complete synchronous phase. An interrupted
+                // phase must not compare fresh forecasts against stale ones.
+                if br.iter().any(|x| x.is_none()) {
                     break;
                 }
+                chains = br.into_iter().flat_map(|bundle| bundle.unwrap()).collect();
+                chains = Self::compress(chains, particles.max(rk));
+                chains.sort_by_key(|c| priority[c.grp]);
             } else {
                 let ext: Vec<Option<Chain>> = par_map(chains.len(), threads, |i| {
                     self.extend(&chains[i], &game, tau)
                 });
-                let complete = ext.iter().all(|x| x.is_some());
-                let mut ready = vec![true; legal.n];
-                for (i, next) in ext.iter().enumerate() {
-                    if next.is_none() {
-                        ready[chains[i].grp] = false;
-                    }
-                }
-                chains = ext
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, next)| {
-                        if ready[chains[i].grp] {
-                            next.unwrap()
-                        } else {
-                            chains[i].clone()
-                        }
-                    })
-                    .collect();
-                if !complete {
-                    best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
+                if ext.iter().any(|x| x.is_none()) {
                     break;
                 }
+                chains = ext.into_iter().map(|next| next.unwrap()).collect();
             }
             depth += 1;
             if depth == 3 {
