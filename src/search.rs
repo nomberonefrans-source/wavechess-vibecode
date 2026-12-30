@@ -1195,6 +1195,10 @@ impl Searcher {
             } else {
                 group.weighted / group.mass - 0.5 * (group.risk / group.mass).sqrt()
             };
+            if chains[group.rep].s0.abs() < MATE_BOUND {
+                let samples:Vec<(f64,f64)>=chains.iter().zip(&scores).filter(|(c,_)|c.grp==chains[group.rep].grp&&c.w>0.0).map(|(c,&v)|(v as f64,c.w)).collect();
+                if !samples.is_empty(){score=experimental_stat(&samples,score);}
+            }
             let root = &chains[group.rep];
             if let Some(&front) = self.front.get(root.grp) {
                 if score.abs() < MATE_BOUND as f64 && root.s0.abs() < MATE_BOUND {
@@ -1986,3 +1990,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_stat(x:&[(f64,f64)],prior:f64)->f64{let mass=x.iter().map(|x|x.1).sum::<f64>();if mass<=0.0{return prior;}let mut a=x.to_vec();a.sort_by(|a,b|a.0.total_cmp(&b.0));let mut acc=0.0;let mut threshold=a[0].0;for &(v,w) in &a{acc+=w;threshold=v;if acc>=0.2*mass{break;}}let(mut m,mut s,mut q)=(0.0,0.0,0.0);for &(v,w) in &a{if v<threshold{let d=threshold-v;m+=w;s+=w*d;q+=w*d*d;}}if m<=0.0{return threshold;}let mean=s/m;let var=(q/m-mean*mean).max(1e-9);let shape=(0.5*(1.0-mean*mean/var)).clamp(-0.4,0.4);let scale=mean*(1.0-shape);let t=0.05;let excess=if shape.abs()<1e-6{-scale*f64::ln(t)}else{scale*(f64::powf(t,-shape)-1.0)/shape};threshold-excess.min(600.0)}
+#[cfg(test)]mod stat_tests{use super::*;#[test]fn finite(){assert!(experimental_stat(&[(-200.0,0.2),(100.0,0.8)],0.0).is_finite());}#[test]fn empty(){assert_eq!(experimental_stat(&[],42.0),42.0);}}
