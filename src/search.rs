@@ -455,6 +455,7 @@ impl Moments {
 
 #[derive(Clone, Copy)]
 struct Phases {
+    experimental_history: Vec<(i32,f32)>,
     complete: Moments,
     pending: Option<(i32, f32)>,
     minimum: i32,
@@ -464,6 +465,7 @@ struct Phases {
 impl Phases {
     fn new(base: i32) -> Self {
         Self {
+            experimental_history: Vec::new(),
             complete: Moments {
                 smooth: base as f32,
                 drawdown: 0.0,
@@ -476,6 +478,7 @@ impl Phases {
     }
 
     fn push(&mut self, base: i32, value: i32, confidence: f32) {
+        self.experimental_history.push((value,confidence));
         self.minimum = self.minimum.min(value);
         if let Some((reply, previous)) = self.pending.take() {
             let mean = 0.5 * (reply + value) as f32;
@@ -1115,7 +1118,7 @@ impl Searcher {
         let delta = smooth - c.s0 as f32;
         // Каждая фаза уже взвешена своей достоверностью. Это сохраняет
         // раннюю информацию и ослабляет как далёкие выигрыши, так и потери.
-        let forecast = delta;
+        let forecast = delta + experimental_dynamics(c.s0, &c.phases.experimental_history);
         let mut score = c.s0 as f32 + weight * forecast;
         if phase_mass > 0.0 {
             // Среднеквадратичный провал энергии: позднее восстановление
@@ -1986,3 +1989,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_dynamics(base:i32,h:&[(i32,f32)])->f32{let mut x=0.0f32;for &(v,p) in h{let force=((v-base) as f32/150.0).clamp(-2.0,2.0);for _ in 0..4{x=(x+0.1*p*(force+x-x*x*x)).clamp(-2.0,2.0);}}50.0*x}
+#[cfg(test)]mod dynamics_tests{use super::*;#[test]fn finite(){assert!(experimental_dynamics(0,&[]).is_finite());assert!(experimental_dynamics(0,&[(-200,0.8),(100,0.5),(40,0.3)]).is_finite());}#[test]fn neutral(){assert!(experimental_dynamics(100,&[(100,1.0);8]).abs()<0.01);}}
