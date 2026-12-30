@@ -1,0 +1,63 @@
+name: Independent frozen engine audit
+on:
+  push:
+    branches: [diagnostics/core-baseline]
+    paths: ['.github/workflows/independent_audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r tests/requirements.txt
+      - name: Build and verify immutable engines
+        run: |
+          mkdir -p results
+          git worktree add --detach ../core 2f9bf4b82c5b4234d7579d70c7683530a29f7fa1
+          git worktree add --detach ../asa 8a4f32e9c87c4fae132ee86cc6c9b04b35c565de
+          git worktree add --detach ../early f5ddbed236c97bf65704de9effc92a6137116c99
+          cargo test --release --locked --manifest-path ../core/Cargo.toml --features core
+          cargo build --release --locked --manifest-path ../core/Cargo.toml --features core
+          for e in asa early; do cargo build --release --locked --manifest-path ../$e/Cargo.toml; done
+          for e in core asa early; do
+            git -C ../$e rev-parse HEAD
+            git -C ../$e status --porcelain
+            sha256sum ../$e/target/release/wavechess
+            printf 'uci\nisready\nquit\n' | ../$e/target/release/wavechess
+          done | tee results/identity.txt
+          lscpu > results/cpu.txt
+      - name: Tactical equivalence
+        run: python tests/quick_tactics.py --engine core=../core/target/release/wavechess --engine asa=../asa/target/release/wavechess --engine early=../early/target/release/wavechess --nodes 1024 --details results/tactics.json
+      - name: Retrieve previous match PGNs
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52718985139
+          path: previous
+      - name: Install independent oracle
+        run: |
+          curl -fsSL -o sf.tar.gz https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz
+          mkdir sf && tar xzf sf.tar.gz -C sf
+          find "$PWD/sf" -type f -executable -name 'stockfish*' | head -1 > results/oracle-path.txt
+          sha256sum "$(cat results/oracle-path.txt)" > results/oracle-sha.txt
+      - name: Audit decisions on actual match positions
+        run: |
+          set -e
+          for pgn in $(find previous -name match.pgn); do
+            label=$(basename "$(dirname "$pgn")")
+            python tests/tactical_audit.py --engine core=../core/target/release/wavechess --engine asa=../asa/target/release/wavechess --engine early=../early/target/release/wavechess --stockfish "$(cat results/oracle-path.txt)" --pgn "$pgn" --positions 128 --oracle-nodes 100000 --movetime-ms 60 --output "results/audit-$label.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-audit
+          path: results/
