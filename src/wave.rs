@@ -29,7 +29,6 @@ const AMP: [f32; 6] = [1.0, 0.55, 0.55, 0.35, 0.20, 0.12];
 /// Затухание луча с расстоянием.
 const DAMP: [f32; 8] = [1.0, 0.93, 0.8649, 0.8044, 0.7481, 0.6957, 0.6470, 0.6017];
 
-#[derive(Clone)]
 pub struct WaveField {
     pub charge: [f32; 64],
     pub amp: [[f32; 64]; 2],
@@ -48,11 +47,6 @@ pub struct WaveField {
     pub raw_hits: [[u8; 64]; 2],
     /// Фигуры, за которыми по лучу стоит более ценная цель.
     pub shield: u64,
-}
-
-#[cfg(feature = "graph")]
-thread_local! {
-    static FIELD_CACHE: std::cell::RefCell<Option<([i8; 64], u32, u32, WaveField)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Король как бьющая фигура: брать защищённую фигуру он не может, поэтому масса «бесконечная».
@@ -159,11 +153,6 @@ fn find_pins(b: &Board, pin: &mut [u8; 64]) {
     }
 }
 
-#[cfg(feature = "delta")]
-thread_local! {
-    static PIN_CACHE: std::cell::RefCell<Option<(Board, [u8; 64])>> = const { std::cell::RefCell::new(None) };
-}
-
 impl WaveField {
     #[cfg(test)]
     pub fn compute(b: &Board) -> WaveField {
@@ -171,21 +160,6 @@ impl WaveField {
     }
 
     pub fn compute_with(b: &Board, ps: &Ps) -> WaveField {
-        Self::compute_impl(b, ps, true)
-    }
-
-    fn compute_impl(b: &Board, ps: &Ps, _optimized: bool) -> WaveField {
-        #[cfg(feature = "graph")]
-        if _optimized {
-            if let Some(w) = FIELD_CACHE.with(|cache| {
-                let cache = cache.borrow();
-                cache.as_ref().filter(|(sq, own, enemy, _)| *sq == b.sq && *own == ps.xray_own.to_bits() && *enemy == ps.xray_enemy.to_bits()).map(|(_, _, _, w)| w.clone())
-            }) {
-                let mut w = w;
-                w.board = *b;
-                return w;
-            }
-        }
         let mut w = WaveField {
             charge: [0.0; 64],
             amp: [[0.0; 64]; 2],
@@ -198,28 +172,6 @@ impl WaveField {
             raw_hits: [[0; 64]; 2],
             shield: 0,
         };
-        #[cfg(feature = "delta")]
-        if _optimized {
-            // Pins depend only on the two kings' rays. Reuse only if every
-            // square on those rays has identical occupancy and piece type.
-            PIN_CACHE.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                let reuse = cache.as_ref().filter(|(old, _)| {
-                    old.ksq == b.ksq && b.ksq.iter().all(|&k| {
-                        RAYS[k as usize].iter().all(|ray| ray.squares().iter().all(|&s| old.sq[s as usize] == b.sq[s as usize]))
-                    })
-                });
-                if let Some((_, pin)) = reuse {
-                    w.pin = *pin;
-                } else {
-                    find_pins(b, &mut w.pin);
-                }
-                *cache = Some((*b, w.pin));
-            });
-        }
-        #[cfg(feature = "delta")]
-        if !_optimized { find_pins(b, &mut w.pin); }
-        #[cfg(not(feature = "delta"))]
         find_pins(b, &mut w.pin);
         for s in 0..64usize {
             let p = b.sq[s];
@@ -341,8 +293,6 @@ impl WaveField {
                 }
             }
         }
-        #[cfg(feature = "graph")]
-        if _optimized { FIELD_CACHE.with(|cache| *cache.borrow_mut() = Some((b.sq, ps.xray_own.to_bits(), ps.xray_enemy.to_bits(), w.clone()))); }
         w
     }
 }
@@ -506,10 +456,6 @@ pub fn exchange(w: &WaveField, att: usize, def: usize, s: usize, m: f32) -> f32 
 pub(crate) fn capture_flow_on(b: &Board, square: usize) -> f32 {
     let victim = b.sq[square];
     if victim.signum() != -b.side || victim.abs() == KING {
-        return 0.0;
-    }
-    #[cfg(feature = "lazy")]
-    if !b.attacked(square, b.side) {
         return 0.0;
     }
     flow(
@@ -1131,50 +1077,5 @@ mod tests {
     fn promotion_flux_includes_created_mass() {
         assert_eq!(capture("4k2r/6P1/8/8/8/8/8/6K1 w - - 0 1", "g7h8q"), 1300.0);
         assert_eq!(capture("4k2r/6P1/8/8/8/8/8/6K1 w - - 0 1", "g7h8n"), 720.0);
-    }
-}
-
-#[cfg(test)]
-mod wavecore_equivalence {
-    use super::*;
-    #[test]
-    fn fields_match_reference_on_legal_walks() {
-        let ps = Ps::load();
-        let mut seed = 62030u64;
-        for fen in [
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-            "r3k2r/ppp2ppp/2npbn2/8/2B1P3/2N2N2/PPP2PPP/R2Q1RK1 w kq - 0 1",
-            "4k3/P7/8/3pP3/8/8/7p/4K3 w - d6 0 1",
-        ] {
-            for _ in 0..16 {
-                let mut b = Board::from_fen(fen).unwrap();
-                for _ in 0..96 {
-                    let reference = WaveField::compute_impl(&b, &ps, false);
-                    for _ in 0..2 {
-                        let w = WaveField::compute_with(&b, &ps);
-                        assert_eq!(w.charge, reference.charge);
-                        assert_eq!(w.amp, reference.amp);
-                        assert_eq!(w.latent, reference.latent);
-                        assert_eq!(w.hits, reference.hits);
-                        assert_eq!(w.raw_hits, reference.raw_hits);
-                        assert_eq!(w.mobility, reference.mobility);
-                        assert_eq!(w.pin, reference.pin);
-                        assert_eq!(w.king_shadow, reference.king_shadow);
-                        assert_eq!(w.shield, reference.shield);
-                    }
-                    for square in 0..64 {
-                        let p = b.sq[square];
-                        if p.signum() == -b.side && p.abs() != KING {
-                            let expected = flow(b, square, MASS[(p.abs()-1) as usize], b.side, b.side, 0.0);
-                            assert_eq!(capture_flow_on(&b, square), expected);
-                        }
-                    }
-                    let moves = b.legal_moves();
-                    if moves.is_empty() { break; }
-                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    b = b.make(moves[(seed >> 32) as usize % moves.len()]);
-                }
-            }
-        }
     }
 }

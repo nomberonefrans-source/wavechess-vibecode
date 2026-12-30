@@ -17,6 +17,3 @@ debug = false
 [features]
 default = []
 core = []
-graph = ["core"]
-lazy = ["core"]
-delta = ["core"]
