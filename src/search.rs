@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let dist=|a:usize,b:usize|{let common=group[a].moves.iter().zip(&group[b].moves).take_while(|(x,y)|x==y).count();(group[a].moves.len()+group[b].moves.len()-2*common) as f64};let mut chosen=vec![(0..group.len()).max_by(|&a,&b|group[a].w.total_cmp(&group[b].w)).unwrap()];while chosen.len()<slots{let j=(0..group.len()).filter(|i|!chosen.contains(i)).max_by(|&a,&b|{let d=|i|chosen.iter().map(|&j|dist(i,j)).fold(f64::INFINITY,f64::min);d(a).total_cmp(&d(b))}).unwrap();chosen.push(j);}let mut mass=vec![0.0;slots];for i in 0..group.len(){let j=(0..slots).min_by(|&a,&b|dist(i,chosen[a]).total_cmp(&dist(i,chosen[b]))).unwrap();mass[j]+=group[i].w;}for(j,w)in mass.into_iter().enumerate(){if w>0.0{let mut c=group[chosen[j]].clone();c.w=w;result.push(c);}}
         }
         result
     }
