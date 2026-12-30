@@ -1,0 +1,43 @@
+{
+ "iterations": 418,
+ "next_seed": 1003944,
+ "theta": {
+  "Control": 13.7776,
+  "King": 8.4496,
+  "Mob": 1.3096,
+  "XrayOwn": 0.6878,
+  "XrayEnemy": 0.3803,
+  "Flight": 30.2067,
+  "Pin": 17.056,
+  "Resonance": 5.9193,
+  "Edge": 13.645,
+  "KProx": 7.2148,
+  "Box": 4.7786,
+  "Region": 4.4604,
+  "ReplyTau": 78.5003,
+  "RiskTau": 72.8678,
+  "Counter1": 0.1885,
+  "Counter2": 0.3164,
+  "Relief": 27.0391,
+  "Cohesion": 8.3505,
+  "Transport": 0.8029,
+  "KingShelter": 86.6991,
+  "KingActivity": 20.5541,
+  "Spectral": 15.0811,
+  "Chain Weight": 79.2288,
+  "Reflect": 0.4531,
+  "ReflectTau": 6.0036
+ },
+ "gates": [
+  {
+   "iterations": 418,
+   "pairs": 600,
+   "elo": 53.4,
+   "ci95": [
+    35.0,
+    72.1
+   ],
+   "accepted": true
+  }
+ ]
+}

@@ -1,0 +1,81 @@
+name: tune_weights
+on:
+  push:
+    branches: [wavechess-5]
+    paths: ['src/**', 'Cargo.*', 'tests/**', '.github/workflows/tune_weights.yml']
+  workflow_dispatch:
+    inputs:
+      seconds: {description: Tuning time in seconds, default: '7200'}
+permissions:
+  contents: write
+concurrency:
+  group: tune-weights
+  cancel-in-progress: false
+jobs:
+  tune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: wavechess-5, fetch-depth: 0}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r tests/requirements.txt
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Tune weights and gate them
+        shell: bash
+        run: |
+          set -o pipefail
+          python tests/tune.py --time-budget "${{ inputs.seconds || '7200' }}" | tee tune.log
+      - name: Commit weights
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add weights.txt tuning.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Подбор весов: $(tail -1 tune.log)"
+          git pull --rebase origin wavechess-5
+          git push origin HEAD:wavechess-5
+      # Everything below only measures; a failure must not lose the commit above.
+      - name: Build tuned V5 and V4
+        run: |
+          cargo build --release --locked
+          git worktree add ../v4 origin/wavechess-4-risk-field
+          CARGO_TARGET_DIR="$PWD/../v4target" cargo build --release --locked --manifest-path ../v4/Cargo.toml
+          cp ../v4target/release/wavechess ../wavechess-v4
+          mkdir -p results
+      - name: V5 vs V4, equal nodes
+        run: python tests/duel.py --a target/release/wavechess --b ../wavechess-v4 --nodes 1024 --pairs 1000 --output results/v4-nodes.json
+      - name: V5 vs V4, equal time
+        run: python tests/duel.py --a target/release/wavechess --b ../wavechess-v4 --movetime-ms 60 --pairs 500 --output results/v4-time.json
+      - name: Sparring with a light native engine
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gnuchess
+          python tests/duel.py --a target/release/wavechess --b "/usr/games/gnuchess --uci" --b-depth 3 --pairs 100 --output results/gnuchess.json
+      - name: Blunder audit (full-strength Stockfish 19 as judge)
+        continue-on-error: true
+        run: |
+          curl -fsSL -o sf.tar.gz https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz
+          mkdir sf && tar xzf sf.tar.gz -C sf
+          sf=$(find sf -type f -executable -name 'stockfish*' | head -1)
+          python tests/tactical_audit.py --engine v4=../wavechess-v4 --engine v5=target/release/wavechess \
+            --stockfish "$sf" --pgn results/v4-time.pgn --positions 256 --output results/audit.json
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### Tuning'; echo '```'; tail -1 tune.log; echo '```'
+            for f in results/*.json; do [ -f "$f" ] || continue; echo "### $f"; echo '```json'
+              python -c "import json,sys;d=json.load(open(sys.argv[1]));print(json.dumps(d.get('summary',d),indent=1))" "$f"; echo '```'; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measurements
+          path: |
+            results/
+            tune.log
+            tuning.json
+          if-no-files-found: ignore

@@ -1,0 +1,10 @@
+/target
+/dist
+__pycache__/
+*.pyc
+.venv/
+
+shards/
+*.checkpoint
+*.tmp
+__pycache__/
