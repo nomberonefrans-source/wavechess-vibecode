@@ -1231,19 +1231,15 @@ impl Searcher {
     /// от количества запрошенных строк MultiPV.
     fn focus(&self, chains: &mut [Chain], hint: Move) {
         let ranked = self.make_lines(chains, usize::MAX, 0, hint);
-        if ranked.len() <= self.cfg.wave_width {
-            return;
-        }
-        let peak = ranked[0].score;
+        let Some(leader) = ranked.first() else { return; };
         let keep = self.cfg.wave_width;
         for c in chains {
-            let rank = ranked
-                .iter()
-                .position(|l| l.pv[0] == c.mv)
+            let rank = ranked.iter().position(|l| l.pv[0] == c.mv)
                 .expect("root line");
-            if rank >= keep && (rank >= 2 * keep || ranked[rank].score < peak - 60) {
-                c.active = false;
-            }
+            // Reversible admission: dormant roots can return when the
+            // evolving front loses energy. Terminal chains never restart.
+            c.active = c.done.is_none() && focus_admit(rank, keep,
+                leader.score.saturating_sub(ranked[rank].score));
         }
     }
 
@@ -1530,7 +1526,7 @@ impl Searcher {
                 }
             }
             depth += 1;
-            if depth == 3 {
+            if depth >= 3 && depth % 2 == 1 {
                 self.focus(&mut chains, hint);
             }
             best_lines = self.make_lines(&chains, nvar, depth, hint);
@@ -1984,5 +1980,21 @@ mod tests {
         let r = run(&b, &[b.hash], 1, 1, 0);
         assert_eq!(r.best.to_uci(), "a1a8");
         assert_eq!(r.score, MATE - 1);
+    }
+}
+
+fn focus_admit(rank: usize, keep: usize, gap: i32) -> bool {
+    rank < keep || (rank < keep.saturating_mul(2) && gap <= 60)
+}
+
+#[cfg(test)]
+mod reversible_focus_tests {
+    use super::focus_admit;
+    #[test]
+    fn admission_changes_with_rank_and_gap() {
+        assert!(!focus_admit(5, 4, 100));
+        assert!(focus_admit(5, 4, 40));
+        assert!(focus_admit(2, 4, 100));
+        assert!(!focus_admit(8, 4, 0));
     }
 }
