@@ -1,0 +1,60 @@
+name: Chess960 thinking 30
+on:
+  push:
+    branches: [experiment/core-chess960]
+    paths: ['.github/workflows/chess960_thinking.yml']
+  workflow_dispatch:
+jobs:
+  thinking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked --features core
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          python -m pip install python-chess
+      - run: |
+          python - <<'PY'
+          import chess,chess.engine,random,json,time
+          rows=[]
+          with chess.engine.SimpleEngine.popen_uci('target/release/wavechess',timeout=120) as e, chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish',timeout=120) as sf:
+              e.configure({'Threads':1,'Hash':0,'Opening Variety':0,'Move Overhead':0})
+              sf.configure({'Threads':1,'Hash':32})
+              for i in random.Random(96030).sample(range(960),30):
+                  b=chess.Board.from_chess960_pos(i)
+                  row={'id':i,'fen':b.shredder_fen(),'runs':[],'castles':[]}
+                  for n in (4096,65536,262144):
+                      t=time.monotonic()
+                      x=e.analyse(b,chess.engine.Limit(nodes=n),game=object())
+                      pv=x['pv']; c=b.copy()
+                      for m in pv:
+                          assert m in c.legal_moves,(i,n,c.fen(),m)
+                          c.push(m)
+                      y=sf.analyse(b,chess.engine.Limit(nodes=200000),root_moves=[pv[0]],game=object())
+                      row['runs'].append({'budget':n,'nodes':x.get('nodes'),'depth':x.get('depth'),'score':str(x['score']),'pv':[m.uci() for m in pv],'oracle':str(y['score']),'seconds':time.monotonic()-t})
+                  for s,p in list(b.piece_map().items()):
+                      if p.piece_type not in (chess.KING,chess.ROOK,chess.PAWN): b.remove_piece_at(s)
+                  for color in (chess.WHITE,chess.BLACK):
+                      b.turn=color
+                      if not b.is_valid(): continue
+                      for m in list(b.legal_moves):
+                          if not b.is_castling(m): continue
+                          c=b.copy(); c.push(m)
+                          # Send original position plus castling move via UCI history.
+                          x=e.play(c,chess.engine.Limit(nodes=4096),game=object())
+                          assert x.move in c.legal_moves,(i,m,x.move)
+                          row['castles'].append({'move':m.uci(),'reply':x.move.uci(),'after':c.shredder_fen()})
+                  rows.append(row)
+                  print(json.dumps(row),flush=True)
+                  json.dump(rows,open('thinking960.json','w'),indent=2)
+          print('positions',len(rows),'castling replays',sum(len(r['castles']) for r in rows))
+          assert len(rows)==30 and sum(len(r['castles']) for r in rows)>0
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: thinking960
+          path: thinking960.json
