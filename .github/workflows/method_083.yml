@@ -1,0 +1,36 @@
+name: Method 083 bootstrap-risk
+on:
+  push:
+    branches: [experiment/core-method-083-bootstrap-risk]
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        budget: [nodes,time]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo test --features core
+          cargo build --release --features core
+          cp target/release/wavechess /tmp/candidate
+          git worktree add --detach /tmp/base d535fb9d3ac050a1e94f025771a66860ce8d9ff7
+          cd /tmp/base
+          cargo build --release --features core
+          cp target/release/wavechess /tmp/baseline
+      - run: |
+          python -m pip install python-chess
+          mkdir -p results
+          if [ "${{ matrix.budget }}" = nodes ]; then budget="--nodes 4096"; else budget="--movetime-ms 60"; fi
+          python tests/asa_duel.py --a /tmp/candidate --b /tmp/baseline --pairs 50 --workers 1 --seed 62031 $budget --output results/match
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bootstrap-risk-${{ matrix.budget }}
+          path: results/
