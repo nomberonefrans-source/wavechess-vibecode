@@ -255,7 +255,7 @@ fn settle_with_moves(
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
-    let base = e.total * mover as f32;
+    let base = (e.total + experimental_tactics(b, &w)) * mover as f32;
     let mut loss = 0.0f32;
     // Только осуществимые захваты: при шахе возможны и взятие шахующей фигуры,
     // и перекрытие луча с захватом другой фигуры. Псевдоударов недостаточно.
@@ -1986,3 +1986,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_tactics(b:&Board,w:&wave::WaveField)->f32{let mut score=0.0;for c in 0..2{let side=if c==0{1}else{-1};let mut viable=[true;64];for s in 0..64{viable[s]=b.sq[s].signum()!=side&&w.amp[1-c][s]<=w.amp[c][s]+0.5;}for _ in 0..3{let old=viable;for s in 0..64{if !old[s]{continue;}let neighbors=[s.checked_sub(8),(s<56).then_some(s+8),if s%8>0{Some(s-1)}else{None},if s%8<7{Some(s+1)}else{None}];viable[s]=neighbors.into_iter().flatten().any(|t|old[t]);}}score+=side as f32*2.0*viable.iter().filter(|&&v|v).count() as f32;}score}
+#[cfg(test)]mod experimental_tactics_tests{use super::*;#[test]fn finite(){let b=Board::from_fen("4k3/8/2n5/3p4/4P3/2B5/8/4K3 w - - 0 1").unwrap();let(w,_)=wave::analyze_with(&b,&Ps::load());assert!(experimental_tactics(&b,&w).is_finite());}}
