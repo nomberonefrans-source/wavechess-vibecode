@@ -30,6 +30,7 @@ const AMP: [f32; 6] = [1.0, 0.55, 0.55, 0.35, 0.20, 0.12];
 const DAMP: [f32; 8] = [1.0, 0.93, 0.8649, 0.8044, 0.7481, 0.6957, 0.6470, 0.6017];
 
 pub struct WaveField {
+    pub source_reach: [f32; 64],
     pub charge: [f32; 64],
     pub amp: [[f32; 64]; 2],
     /// Pressure behind a blocker is potential, never an immediate defence.
@@ -161,6 +162,7 @@ impl WaveField {
 
     pub fn compute_with(b: &Board, ps: &Ps) -> WaveField {
         let mut w = WaveField {
+            source_reach: [0.0; 64],
             charge: [0.0; 64],
             amp: [[0.0; 64]; 2],
             latent: [[0.0; 64]; 2],
@@ -197,6 +199,7 @@ impl WaveField {
                         if pn == 0 || line_id(df, sg) == pn {
                             w.amp[c][to] += a;
                             w.hits[c][to] += 1;
+                            w.source_reach[s] += if b.sq[to].signum() == sg { 0.25 } else { 1.0 };
                         }
                     }
                 }
@@ -214,6 +217,9 @@ impl WaveField {
                     }
                     w.amp[c][to] += a;
                     w.hits[c][to] += 1;
+                    if t == KNIGHT {
+                        w.source_reach[s] += if b.sq[to].signum() == sg { 0.25 } else { 1.0 };
+                    }
                     if t == KNIGHT && b.sq[to].signum() != sg {
                         w.mobility[c] += 4.0;
                     }
@@ -243,6 +249,7 @@ impl WaveField {
                             if direct {
                                 w.amp[c][to] += a * DAMP[d];
                                 w.hits[c][to] += 1;
+                                w.source_reach[s] += DAMP[d] * if q.signum() == sg { 0.25 } else { 1.0 };
                                 if q.signum() != sg {
                                     w.mobility[c] += mw;
                                 }
@@ -650,7 +657,20 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
     // 1) масса + контроль пространства + давление вокруг королей
     for s in 0..64usize {
         let charge = w.charge[s];
-        e.mass += charge;
+        // Experimental source valuation: preserve a reserve for temporarily
+        // blocked sources, add reachable influence and pawn advance potential.
+        let piece = b.sq[s].abs();
+        if piece != 0 && piece != KING {
+            let sg = b.sq[s].signum();
+            let mut reach = w.source_reach[s];
+            if piece == PAWN {
+                let nr = rank_of(s) + sg;
+                if inside(file_of(s), nr) && b.sq[sq_of(file_of(s), nr)] == 0 && (w.pin[s] == 0 || w.pin[s] == line_id(0, sg)) {
+                    reach += 1.0;
+                }
+            }
+            e.mass += 0.65 * charge + sg as f32 * (35.0 + 22.0 * reach);
+        }
         let p = b.sq[s].abs();
         if p >= PAWN && p <= QUEEN {
             let m = charge.abs();
