@@ -1148,7 +1148,7 @@ impl Searcher {
     }
 
     fn make_lines(&self, chains: &[Chain], nvar: usize, _depth: i32, hint: Move) -> Vec<Line> {
-        let scores: Vec<i32> = chains.iter().map(|c| self.chain_score(c, hint)).collect();
+        let mut scores: Vec<i32> = Vec::with_capacity(chains.len());
         let ng = chains.iter().map(|c| c.grp).max().unwrap_or(0) + 1;
         #[derive(Default)]
         struct Group {
@@ -1163,6 +1163,7 @@ impl Searcher {
         let mut groups: Vec<Group> = (0..ng).map(|_| Group::default()).collect();
         let tau = Ps::load().risk_tau as f64;
         for (i, c) in chains.iter().enumerate() {
+            scores.push(self.chain_score(c,hint));
             let group = &mut groups[c.grp];
             if group.count == 0 || c.w > chains[group.rep].w {
                 group.rep = i;
