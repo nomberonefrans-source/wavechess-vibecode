@@ -49,7 +49,7 @@ pub fn support(control: [f32; 64], charge: &[f32; 64]) -> f32 {
     let mut sum = 0.0;
     let mut mass = 0.0;
     for s in 0..64 {
-        let density = charge[s].abs().sqrt();
+        let density = density_lut(charge[s].abs());
         sum += density * smooth[s];
         mass += density;
     }
@@ -103,3 +103,5 @@ mod tests {
         assert_eq!(support(input, &[0.0; 64]), 0.0);
     }
 }
+
+fn density_lut(x:f32)->f32{static LUT:std::sync::OnceLock<[f32;901]>=std::sync::OnceLock::new();if x>=0.0&&x<=900.0&&x.fract()==0.0{LUT.get_or_init(||std::array::from_fn(|i|(i as f32).sqrt()))[x as usize]}else{x.sqrt()}}
