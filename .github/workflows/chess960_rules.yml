@@ -1,0 +1,39 @@
+name: Chess960 rules
+on:
+  push:
+    branches: [experiment/core-chess960]
+  workflow_dispatch:
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --locked --features core
+      - run: cargo build --release --locked --features core
+      - run: python -m pip install python-chess
+      - run: |
+          python - <<'PY'
+          import chess,chess.engine,random
+          rng=random.Random(960)
+          with chess.engine.SimpleEngine.popen_uci('target/release/wavechess') as e:
+              e.configure({'Threads':1,'Hash':0,'Opening Variety':0})
+              count=0
+              for i in range(960):
+                  b=chess.Board.from_chess960_pos(i)
+                  for stage in range(2):
+                      if stage:
+                          for s,p in list(b.piece_map().items()):
+                              if p.piece_type not in (chess.KING,chess.ROOK,chess.PAWN): b.remove_piece_at(s)
+                      if not b.is_valid() or b.is_game_over(): continue
+                      x=e.analyse(b,chess.engine.Limit(nodes=1024),multipv=min(8,b.legal_moves.count()),game=object())
+                      assert all(v['pv'][0] in b.legal_moves for v in x),(i,b.fen())
+                      for m in list(b.legal_moves):
+                          if b.is_castling(m):
+                              c=b.copy();c.push(m)
+                              if not c.is_game_over():
+                                  y=e.play(c,chess.engine.Limit(nodes=1024),game=object())
+                                  assert y.move in c.legal_moves
+                      count+=1
+              print('validated positions',count)
+          PY
