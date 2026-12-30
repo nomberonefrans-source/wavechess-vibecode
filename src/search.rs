@@ -670,18 +670,13 @@ impl Searcher {
             return Some(0);
         }
         let mut cnt = 0;
-        for &h in game.iter() {
+        for &h in game.iter().chain(chain.iter()) {
             if h == nb.hash {
                 cnt += 1;
+                if cnt >= 2 {
+                    return Some(0); // третье повторение
+                }
             }
-        }
-        for &h in chain.iter() {
-            if h == nb.hash {
-                cnt += 1;
-            }
-        }
-        if cnt >= 2 {
-            return Some(0); // третье повторение
         }
         None
     }
