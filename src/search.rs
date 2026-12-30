@@ -1465,7 +1465,8 @@ impl Searcher {
             let tau = ps.reply_tau.clamp(1.0, 1000.0);
             let particles = (ps.particles as usize).clamp(1, 64);
             if depth % 2 == 1 && rk > 1 && (depth == 1 || particles > rk) {
-                let br: Vec<Option<Vec<Chain>>> = par_map(chains.len(), threads, |i| {
+                let active:Vec<usize>=chains.iter().enumerate().filter(|(_,c)|c.active).map(|(i,_)|i).collect();
+                let computed: Vec<Option<Vec<Chain>>> = par_map(active.len(), threads, |j| {let i=active[j];
                     let c = &chains[i];
                     // Amplitude falls with the root energy gap and the mass
                     // already assigned to this trajectory. Keep one carrier
@@ -1474,6 +1475,8 @@ impl Searcher {
                     let width = 1 + ((rk - 1) as f64 * amp).round() as usize;
                     self.branch(c, &game, width.min(rk), tau)
                 });
+                let mut br:Vec<Option<Vec<Chain>>>=chains.iter().map(|c|if c.active{None}else{Some(vec![c.clone()])}).collect();
+                for(i,v)in active.into_iter().zip(computed){br[i]=v;}
                 let complete = br.iter().all(|x| x.is_some());
                 // Завершённые ответы одного корня публикуются вместе.
                 // Дедлайн другой группы больше не уничтожает готовую работу.
@@ -1502,9 +1505,10 @@ impl Searcher {
                     break;
                 }
             } else {
-                let ext: Vec<Option<Chain>> = par_map(chains.len(), threads, |i| {
-                    self.extend(&chains[i], &game, tau)
-                });
+                let active:Vec<usize>=chains.iter().enumerate().filter(|(_,c)|c.active).map(|(i,_)|i).collect();
+                let computed=par_map(active.len(),threads,|j|self.extend(&chains[active[j]],&game,tau));
+                let mut ext:Vec<Option<Chain>>=chains.iter().map(|c|if c.active{None}else{Some(c.clone())}).collect();
+                for(i,v)in active.into_iter().zip(computed){ext[i]=v;}
                 let complete = ext.iter().all(|x| x.is_some());
                 let mut ready = vec![true; legal.n];
                 for (i, next) in ext.iter().enumerate() {
