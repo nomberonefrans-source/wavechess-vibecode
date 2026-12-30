@@ -49,7 +49,7 @@ pub fn support(control: [f32; 64], charge: &[f32; 64]) -> f32 {
     let mut sum = 0.0;
     let mut mass = 0.0;
     for s in 0..64 {
-        let density = charge[s].abs().sqrt();
+        let density = density_poly(charge[s].abs());
         sum += density * smooth[s];
         mass += density;
     }
@@ -103,3 +103,5 @@ mod tests {
         assert_eq!(support(input, &[0.0; 64]), 0.0);
     }
 }
+
+fn density_poly(x:f32)->f32{if x==0.0{return 0.0;}if !x.is_normal(){return x.sqrt();}let bits=x.to_bits();let e=((bits>>23)&255) as i32-127;let m=f32::from_bits((bits&0x7fffff)|0x3f800000);let t=m-1.0;let mut y=1.0+t*(0.5+t*(-0.125+t*(0.0625+t*(-0.0390625+t*0.02734375))));if e.rem_euclid(2)!=0{y*=std::f32::consts::SQRT_2;}y*f32::from_bits(((e.div_euclid(2)+127) as u32)<<23)}
