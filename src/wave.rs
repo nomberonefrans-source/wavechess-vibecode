@@ -781,6 +781,9 @@ pub fn analyze_with(b: &Board, ps: &Ps) -> (WaveField, Energy) {
         + e.mobility
         + e.spectral
         + e.resonance;
+    if crate::trace::enabled() {
+        crate::trace::event(format_args!("field\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{:?}",b.hash,w.charge,w.amp,w.latent,w.hits,w.raw_hits,w.king_shadow,w.mobility,w.pin,w.shield,e));
+    }
     (w, e)
 }
 

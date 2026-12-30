@@ -630,8 +630,10 @@ impl Searcher {
 
     fn settle_position(&self, b: &Board, history: Option<&[u64]>) -> LocalScore {
         self.counter.add(0);
+        if crate::trace::enabled() { crate::trace::event(format_args!("node\t{}\t{}\t{}", b.hash,b.to_fen(),history.is_some())); }
         if history.is_none() {
             if let Some(v) = self.cache.get(b.hash) {
+                if crate::trace::enabled() { crate::trace::event(format_args!("cache\t{}\t{}",b.hash,v)); }
                 return LocalScore {
                     value: v,
                     exposure: 0.0,
@@ -658,6 +660,7 @@ impl Searcher {
         if history.is_none() {
             self.cache.put(b.hash, v.value);
         }
+        if crate::trace::enabled() { crate::trace::event(format_args!("settled\t{}\t{}\t{}",b.hash,v.value,v.exposure)); }
         v
     }
 
@@ -1014,6 +1017,7 @@ impl Searcher {
         let mut cs: Vec<Cand> = scored.into_iter().flatten().collect();
         cs.sort_by(|a, b| b.val.cmp(&a.val));
         let best = cs.first()?.val;
+        if crate::trace::enabled() { for (rank,cand) in cs.iter().enumerate() { crate::trace::event(format_args!("attempt\t{}\t{}\t{}\t{}\t{}\t{}",c.board.hash,cand.mv.to_uci(),rank,cand.val,((cand.val-best) as f32/tau).exp(),k)); } }
         let certainty = Self::concentration(&cs, tau);
         let mut out = Vec::new();
         for cand in cs.iter().take(k) {
@@ -1031,6 +1035,7 @@ impl Searcher {
         for n in &mut out {
             n.w = (n.w * (c.w / mass)).max(f64::MIN_POSITIVE);
         }
+        if crate::trace::enabled() { for n in &out { crate::trace::event(format_args!("transport\t{}\t{}\t{}\t{}\t{}",c.board.hash,n.board.hash,n.w,n.confidence,n.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } }
         Some(out)
     }
 
@@ -1301,6 +1306,7 @@ impl Searcher {
         self.start = Instant::now();
         self.time_limit_ms = limits.time_ms;
         self.counter.clear();
+        if crate::trace::enabled() { crate::trace::event(format_args!("search\t{}\t{}",root.hash,root.to_fen())); }
         self.report = report;
         let cache_before = self.cache.stats();
 
@@ -1434,6 +1440,7 @@ impl Searcher {
         }
         let mut depth = 1;
         let mut best_lines = self.make_lines(&chains, nvar, depth, hint);
+        if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
         if self.report == Report::Uci {
             self.emit_uci(depth, &best_lines);
         }
@@ -1491,6 +1498,7 @@ impl Searcher {
                 chains.sort_by_key(|c| priority[c.grp]);
                 if !complete {
                     best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
+                    if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
                     break;
                 }
             } else {
@@ -1517,6 +1525,7 @@ impl Searcher {
                     .collect();
                 if !complete {
                     best_lines = self.make_lines(&chains, nvar, depth + 1, hint);
+                    if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
                     break;
                 }
             }
@@ -1525,6 +1534,7 @@ impl Searcher {
                 self.focus(&mut chains, hint);
             }
             best_lines = self.make_lines(&chains, nvar, depth, hint);
+            if crate::trace::enabled() { for c in &chains { crate::trace::event(format_args!("phase\t{}\t{}\t{}\t{}\t{}\t{}\t{}",depth,c.grp,c.board.hash,c.w,c.confidence,c.active,c.moves.iter().map(|m|m.to_uci()).collect::<Vec<_>>().join(" "))); } crate::trace::flush(); }
             if self.report == Report::Uci {
                 self.emit_uci(depth, &best_lines);
             }
