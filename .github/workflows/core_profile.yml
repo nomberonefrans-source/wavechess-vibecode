@@ -1,0 +1,65 @@
+name: Core Exact baseline profile
+on:
+  push:
+    branches: [diagnostics/core-exact-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Environment and correctness
+        run: |
+          mkdir -p results
+          { git rev-parse HEAD; rustc -Vv; lscpu; } > results/environment.txt
+          cargo test --release --locked --features core 2>&1 | tee results/tests.log
+          CARGO_PROFILE_RELEASE_DEBUG=2 cargo build --release --locked --features core
+          sha256sum target/release/wavechess > results/binary.txt
+      - name: Install profiler
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: Profile deterministic positions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/profile_core.py <<'PY'
+          import subprocess, time, json, pathlib, statistics
+          exe=str(pathlib.Path('target/release/wavechess').resolve())
+          cases={'start':'startpos','kiwipete':'fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1','endgame':'fen 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1'}
+          def run(case, pos, nodes, profile=False):
+              cmd=[exe]
+              if profile: cmd=['valgrind','--tool=callgrind','--callgrind-out-file=results/'+case+'.callgrind',exe]
+              p=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+              def send(s): p.stdin.write(s+'\n'); p.stdin.flush()
+              def wait(prefix):
+                  lines=[]
+                  for line in p.stdout:
+                      lines.append(line.strip())
+                      if line.startswith(prefix): return lines
+                  raise RuntimeError('engine exited before '+prefix)
+              try:
+                  send('uci'); wait('uciok')
+                  for k,v in [('Threads',1),('Hash',0),('Opening Variety',0),('Move Overhead',0)]: send(f'setoption name {k} value {v}')
+                  send('isready'); wait('readyok')
+                  send('position '+pos)
+                  t=time.perf_counter_ns(); send('go nodes '+str(nodes)); lines=wait('bestmove')
+                  return {'case':case,'requested_nodes':nodes,'wall_ns':time.perf_counter_ns()-t,'profile':profile,'uci':lines}
+              finally:
+                  send('quit'); p.wait(timeout=60)
+          rows=[]
+          for case,pos in cases.items():
+              for n in (1024,4096,16384):
+                  for _ in range(3): rows.append(run(case,pos,n))
+              rows.append(run(case,pos,4096,True))
+              pathlib.Path('results/measurements.json').write_text(json.dumps(rows,indent=2))
+          PY
+          python /tmp/profile_core.py
+          for f in results/*.callgrind; do callgrind_annotate --inclusive=yes --threshold=95 "$f" > "$f.txt"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-baseline-profile
+          path: results/
