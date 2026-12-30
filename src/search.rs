@@ -972,7 +972,7 @@ impl Searcher {
     /// Отражённый фронт: волна проходит через *все* ответы соперника, включая
     /// тихие, и мягкий максимум не даёт сильнейшему раствориться в среднем.
     /// `b` — позиция после нашего хода, результат — с нашей точки зрения.
-    fn reflect(&self, b: &Board, game: &[u64], tau: f32) -> i32 {
+    fn reflect(&self, b: &Board, game: &[u64], _tau: f32) -> i32 {
         let replies = b.legal_moves();
         let mut seen = [0i32; 256];
         let n = replies.n.min(seen.len());
@@ -990,15 +990,8 @@ impl Searcher {
                 -value.clamp(-20000, 20000)
             };
         }
-        let Some(&low) = seen[..n].iter().min() else {
-            return 0;
-        };
-        let mean = seen[..n]
-            .iter()
-            .map(|&x| ((low - x) as f32 / tau).exp())
-            .sum::<f32>()
-            / n as f32;
-        (low as f32 - tau * mean.ln()).round() as i32
+        lower_tail_cvar(&mut seen[..n])
+
     }
 
     /// Первые ответы — ограниченная суперпозиция локальных волн. Амплитуды
@@ -1984,5 +1977,34 @@ mod tests {
         let r = run(&b, &[b.hash], 1, 1, 0);
         assert_eq!(r.best.to_uci(), "a1a8");
         assert_eq!(r.score, MATE - 1);
+    }
+}
+
+ 
+// Empirical lower-tail CVaR at 10% under a uniform reply distribution.
+// Fractional boundary mass avoids discontinuities as reply count changes.
+fn lower_tail_cvar(values: &mut [i32]) -> i32 {
+    if values.is_empty() { return 0; }
+    values.sort_unstable();
+    let mass = values.len() as f64 * 0.1;
+    let whole = mass.floor() as usize;
+    let fraction = mass - whole as f64;
+    let sum: f64 = values[..whole].iter().map(|&v| v as f64).sum();
+    let boundary = values.get(whole).copied().unwrap_or(0) as f64;
+    ((sum + fraction * boundary) / mass).round() as i32
+}
+
+#[cfg(test)]
+mod cvar_method_tests {
+    use super::lower_tail_cvar;
+    #[test]
+    fn fractional_tail() {
+        assert_eq!(lower_tail_cvar(&mut [-100, 20, 30]), -100);
+        let mut values = [100; 15];
+        values[0] = -200;
+        values[1] = -50;
+        assert_eq!(lower_tail_cvar(&mut values), -150);
+        assert_eq!(lower_tail_cvar(&mut []), 0);
+        assert_eq!(lower_tail_cvar(&mut [42; 20]), 42);
     }
 }
