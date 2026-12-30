@@ -455,6 +455,7 @@ impl Moments {
 
 #[derive(Clone, Copy)]
 struct Phases {
+    experimental_history: Vec<(i32,f32)>,
     complete: Moments,
     pending: Option<(i32, f32)>,
     minimum: i32,
@@ -464,6 +465,7 @@ struct Phases {
 impl Phases {
     fn new(base: i32) -> Self {
         Self {
+            experimental_history: Vec::new(),
             complete: Moments {
                 smooth: base as f32,
                 drawdown: 0.0,
@@ -476,6 +478,7 @@ impl Phases {
     }
 
     fn push(&mut self, base: i32, value: i32, confidence: f32) {
+        self.experimental_history.push((value,confidence));
         self.minimum = self.minimum.min(value);
         if let Some((reply, previous)) = self.pending.take() {
             let mean = 0.5 * (reply + value) as f32;
@@ -1115,7 +1118,7 @@ impl Searcher {
         let delta = smooth - c.s0 as f32;
         // Каждая фаза уже взвешена своей достоверностью. Это сохраняет
         // раннюю информацию и ослабляет как далёкие выигрыши, так и потери.
-        let forecast = delta;
+        let forecast = if c.phases.experimental_history.is_empty() { delta } else { experimental_forecast(c.s0, &c.phases.experimental_history) };
         let mut score = c.s0 as f32 + weight * forecast;
         if phase_mass > 0.0 {
             // Среднеквадратичный провал энергии: позднее восстановление
@@ -1986,3 +1989,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_forecast(base:i32,h:&[(i32,f32)])->f32{let n=h.len().min(16);if n==0{return 0.0;}let h=&h[h.len()-n..];let kernel=|a:usize,b:usize|(-0.125*((a as f64-b as f64).powi(2))).exp();let mut l=[[0.0f64;16];16];let mut y=[0.0f64;16];for i in 0..n{for j in 0..=i{let mut v=kernel(i,j);if i==j{v+=0.25/h[i].1.max(0.01) as f64;}for k in 0..j{v-=l[i][k]*l[j][k];}l[i][j]=if i==j{v.max(1e-9).sqrt()}else{v/l[j][j]};}let mut v=(h[i].0-base) as f64;for j in 0..i{v-=l[i][j]*y[j];}y[i]=v/l[i][i];}let mut a=[0.0f64;16];for i in (0..n).rev(){let mut v=y[i];for j in i+1..n{v-=l[j][i]*a[j];}a[i]=v/l[i][i];}(0..n).map(|i|kernel(n,i)*a[i]).sum::<f64>() as f32}
+#[cfg(test)]mod forecast_tests{use super::*;#[test]fn finite(){assert!(experimental_forecast(0,&[]).is_finite());assert!(experimental_forecast(0,&[(-200,0.8),(100,0.5)]).is_finite());}#[test]fn neutral(){assert!(experimental_forecast(100,&[(100,1.0);8]).abs()<0.01);}}
