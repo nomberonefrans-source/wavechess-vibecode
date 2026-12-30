@@ -420,7 +420,7 @@ fn par_map<T: Send, F: Fn(usize) -> T + Sync>(n: usize, threads: usize, f: F) ->
     }
     // Indexed collection preserves move order. Work stealing also allows idle
     // workers to help with moves inside a long-running trajectory.
-    (0..n).into_par_iter().map(&f).collect()
+    {let chunk=4usize;let blocks:Vec<Vec<T>>=(0..n.div_ceil(chunk)).into_par_iter().map(|b|{let start=b*chunk;(start..(start+chunk).min(n)).map(&f).collect()}).collect();blocks.into_iter().flatten().collect()}
 }
 
 /// Ход-кандидат и его оценка с точки зрения ходящего.
