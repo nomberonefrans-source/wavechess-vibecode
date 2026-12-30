@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let mut counts=vec![0usize;group.len()];for j in 0..slots{let g=(j+1)^((j+1)>>1);let target=radical(g)*total;counts[pick(&group,target)]+=1;}for(mut c,n)in group.into_iter().zip(counts){if n>0{c.w=total*n as f64/slots as f64;result.push(c);}}
         }
         result
     }
@@ -1986,3 +1970,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn radical(n:usize)->f64{(n as u32).reverse_bits() as f64/4294967296.0}
+fn pick(group:&[Chain],mut t:f64)->usize{let mut i=0;while i+1<group.len()&&t>group[i].w{t-=group[i].w;i+=1;}i}
