@@ -455,6 +455,7 @@ impl Moments {
 
 #[derive(Clone, Copy)]
 struct Phases {
+    experimental_history: Vec<(i32,f32)>,
     complete: Moments,
     pending: Option<(i32, f32)>,
     minimum: i32,
@@ -464,6 +465,7 @@ struct Phases {
 impl Phases {
     fn new(base: i32) -> Self {
         Self {
+            experimental_history: Vec::new(),
             complete: Moments {
                 smooth: base as f32,
                 drawdown: 0.0,
@@ -476,6 +478,7 @@ impl Phases {
     }
 
     fn push(&mut self, base: i32, value: i32, confidence: f32) {
+        self.experimental_history.push((value,confidence));
         self.minimum = self.minimum.min(value);
         if let Some((reply, previous)) = self.pending.take() {
             let mean = 0.5 * (reply + value) as f32;
@@ -1115,7 +1118,7 @@ impl Searcher {
         let delta = smooth - c.s0 as f32;
         // Каждая фаза уже взвешена своей достоверностью. Это сохраняет
         // раннюю информацию и ослабляет как далёкие выигрыши, так и потери.
-        let forecast = delta;
+        let forecast = if c.phases.experimental_history.is_empty() { delta } else { experimental_forecast(c.s0, &c.phases.experimental_history) };
         let mut score = c.s0 as f32 + weight * forecast;
         if phase_mass > 0.0 {
             // Среднеквадратичный провал энергии: позднее восстановление
@@ -1986,3 +1989,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_forecast(base:i32,h:&[(i32,f32)])->f32{let mut state=[0.2f32,0.6,0.2];let means=[-150.0f32,0.0,150.0];for &(v,p) in h{let old=state;for j in 0..3{let prior=0.8*old[j]+0.1*(1.0-old[j]);let z=(v as f32-base as f32-means[j])/100.0;state[j]=prior*(-0.5*z*z*p).max(-60.0).exp();}let mass=state.iter().sum::<f32>();for x in &mut state{*x/=mass;}}state.iter().zip(means).map(|(p,m)|p*m).sum()}
+#[cfg(test)]mod forecast_tests{use super::*;#[test]fn finite(){assert!(experimental_forecast(0,&[]).is_finite());assert!(experimental_forecast(0,&[(-200,0.8),(100,0.5)]).is_finite());}#[test]fn neutral(){assert!(experimental_forecast(100,&[(100,1.0);8]).abs()<0.01);}}
