@@ -1,0 +1,89 @@
+name: Core Vice deep audit
+on:
+  push:
+    branches: [experiment/sol62-cheap-nodes]
+    paths: [.github/workflows/core_vice_deep.yml]
+  workflow_dispatch:
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9825bc1e2e9a5537a8b35bcf4d7980ccffe24490
+      - run: |
+          cargo build --release --features core
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          pip install python-chess
+          git clone https://github.com/bluefeversoft/vice.git /tmp/vice
+          git -C /tmp/vice rev-parse HEAD
+          find /tmp/vice/Vice11 -name '*.c'
+          cd "$(dirname "$(find /tmp/vice/Vice11 -iname main.c | head -1)")"
+          gcc -O3 -fcommon *.c -lm -o /tmp/vice-engine
+      - name: Match and independent audit
+        env:
+          PAIR: ${{ matrix.pair }}
+        run: |
+          mkdir -p audit
+          python -u - <<'PY'
+          import chess, chess.engine, chess.pgn, random, os, logging, gzip, json, time
+          logging.basicConfig(filename='audit/uci.log',level=logging.DEBUG)
+          pair=int(os.environ['PAIR'])
+          N=1048576
+          core=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',timeout=600)
+          vice=chess.engine.SimpleEngine.popen_uci('/tmp/vice-engine',timeout=600)
+          sf=chess.engine.SimpleEngine.popen_uci('/usr/games/stockfish',timeout=600)
+          for e in (core,vice,sf):
+              e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
+          print(core.id,vice.id,sf.id,flush=True)
+          # Refuse a silently ignored node limit.
+          probe=vice.analyse(chess.Board(),chess.engine.Limit(nodes=4096))
+          print('Vice node probe',probe,flush=True)
+          assert 2048 <= probe.get('nodes',0) <= 16384, 'Vice does not honor node limit'
+          rng=random.Random(62000+pair)
+          opening=chess.Board()
+          for _ in range(6):
+              moves=[m for m in opening.legal_moves if not opening.is_capture(m) and not opening.gives_check(m)]
+              opening.push(rng.choice(moves))
+          def enc(d):
+              return {k:([m.uci() for m in v] if k=='pv' else str(v) if k=='score' else v) for k,v in d.items()}
+          with gzip.open('audit/moves.jsonl.gz','wt') as f, open('audit/games.pgn','w') as p:
+              for color in (chess.WHITE,chess.BLACK):
+                  b=opening.copy()
+                  game=chess.pgn.Game.from_board(b)
+                  game.headers['White']='Core' if color else 'Vice'
+                  game.headers['Black']='Vice' if color else 'Core'
+                  node=game.end()
+                  token=object()
+                  while not b.is_game_over(claim_draw=True) and b.ply()<400:
+                      e=core if b.turn==color else vice
+                      start=time.monotonic()
+                      phases=[]
+                      with e.analysis(b,chess.engine.Limit(nodes=N),game=token) as a:
+                          for info in a: phases.append(enc(info))
+                          move=a.wait().move
+                      elapsed=time.monotonic()-start
+                      assert move in b.legal_moves
+                      best=sf.analyse(b,chess.engine.Limit(nodes=N))
+                      played=sf.analyse(b,chess.engine.Limit(nodes=N),root_moves=[move])
+                      row=dict(pair=pair,core_white=color,fen=b.fen(),engine=e.id,move=move.uci(),seconds=elapsed,phases=phases,oracle_best=enc(best),oracle_played=enc(played))
+                      f.write(json.dumps(row,default=str)+'\n'); f.flush()
+                      print(pair,color,b.ply(),move,phases[-1] if phases else {},flush=True)
+                      b.push(move); node=node.add_variation(move)
+                  game.headers['Result']=b.result(claim_draw=True)
+                  game.headers['Termination']='rules' if b.is_game_over(claim_draw=True) else 'ply limit; unfinished'
+                  print(game,file=p,end='\n\n');p.flush()
+                  print('RESULT',pair,color,game.headers['Result'],flush=True)
+          for e in (core,vice,sf): e.quit()
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-pair-${{ matrix.pair }}
+          path: audit/
