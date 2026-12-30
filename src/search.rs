@@ -1468,6 +1468,8 @@ impl Searcher {
         // Independent root fronts: advance one complete local phase at a time.
         // Terminal particles remain in the ensemble, but are never scheduled.
         let mut visits = vec![0usize; legal.n];
+        let mut phase_cost = vec![0.0f64; legal.n];
+        let mut phase_count = vec![0usize; legal.n];
         let mut epoch = 0usize;
         let reason = loop {
             let top = best_lines[0].score;
@@ -1492,7 +1494,13 @@ impl Searcher {
                 if !eligible[g] { continue; }
                 let gap = (ranked[0].score as f64 - line.score as f64).max(0.0);
                 let uncertainty = 1.0 - line.confidence.clamp(0.0, 1.0) as f64;
-                let p = (1.0 + uncertainty) / (1.0 + gap / 100.0)
+                let typical = phase_cost.iter().zip(&phase_count)
+                    .filter(|(_, n)| **n > 0)
+                    .map(|(cost, _)| *cost).sum::<f64>()
+                    / phase_count.iter().filter(|&&n| n > 0).count().max(1) as f64;
+                let relative_cost = if phase_count[g] == 0 { 1.0 }
+                    else { (phase_cost[g] / typical.max(1.0)).clamp(0.25, 16.0) };
+                let p = (1.0 + uncertainty) / ((1.0 + gap / 100.0) * relative_cost.sqrt())
                     + (epoch.saturating_sub(visits[g]) as f64).sqrt() / 8.0;
                 if p > best_priority { best_priority = p; selected = Some(g); }
             }
@@ -1504,6 +1512,7 @@ impl Searcher {
             let indices: Vec<usize> = chains.iter().enumerate()
                 .filter(|(_, c)| c.grp == g && c.done.is_none() && c.moves.len() == local_depth[g])
                 .map(|(i, _)| i).collect();
+            let nodes_before = self.counter.values().0;
             let bundles = par_map(indices.len(), threads, |j| {
                 let mut c = chains[indices[j]].clone();
                 c.active = true;
@@ -1527,6 +1536,10 @@ impl Searcher {
                 next.into_iter().partition(|c| c.grp == g);
             untouched.extend(Self::compress(advanced, particles.max(rk)));
             chains = untouched;
+            let cost = self.counter.values().0.saturating_sub(nodes_before).max(1) as f64;
+            phase_cost[g] = if phase_count[g] == 0 { cost }
+                else { 0.75 * phase_cost[g] + 0.25 * cost };
+            phase_count[g] += 1;
             epoch += 1;
             visits[g] = epoch;
             depth = chains.iter().map(|c| c.moves.len() as i32).max().unwrap_or(1);
