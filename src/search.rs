@@ -935,11 +935,11 @@ impl Searcher {
         b.gen_pseudo(&mut pseudo, false);
         let enemy_king = b.ksq[1 - b.side_idx()] as usize;
         let checks = CheckMap::new(b, b.attacked(enemy_king, b.side));
-        let mut seen = [0i32; 9];
+        let mut seen = [0i32; 257];
         seen[0] = value;
         let mut n = 1;
         for &mv in &pseudo.m[..pseudo.n] {
-            if n == seen.len() {
+            if n == seen.len() || (std::env::var_os("WAVE_FULL_PROBE").is_none() && n == 9) {
                 break;
             }
             let contact = b.sq[mv.to as usize] != 0 || mv.flag == FLAG_EP || mv.promo != 0;
