@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            let q:Vec<f64>=group.iter().map(|c|c.w*(1.0+((c.s0-c.phases.minimum).max(0) as f64/150.0).min(5.0))).collect();let z=q.iter().sum::<f64>();let mut counts=vec![0usize;group.len()];for j in 0..slots{let mut t=(j as f64+0.5)*z/slots as f64;let mut i=0;while i+1<q.len()&&t>q[i]{t-=q[i];i+=1;}counts[i]+=1;}let mut mass=0.0;for(i,c)in group.iter_mut().enumerate(){c.w*=counts[i] as f64/q[i].max(1e-30);mass+=c.w;}for mut c in group{if c.w>0.0{c.w*=total/mass;result.push(c);}}
         }
         result
     }
