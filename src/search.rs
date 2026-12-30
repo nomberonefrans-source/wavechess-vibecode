@@ -1071,24 +1071,8 @@ impl Searcher {
                 limit
             };
             let total: f64 = group.iter().map(|c| c.w).sum();
-            let step = total / slots as f64;
-            let mut counts = vec![0usize; group.len()];
-            let mut i = 0;
-            let mut cumulative = group[0].w;
-            for sample in 0..slots {
-                let target = (sample as f64 + 0.5) * step;
-                while cumulative < target && i + 1 < group.len() {
-                    i += 1;
-                    cumulative += group[i].w;
-                }
-                counts[i] += 1;
-            }
-            for (mut c, count) in group.into_iter().zip(counts) {
-                if count > 0 {
-                    c.w = count as f64 * step;
-                    result.push(c);
-                }
-            }
+            if slots==0 || total<=0.0 {continue;}
+            group.sort_by_key(|c|c.phases.minimum);let step=total/slots as f64;let mut weights=vec![0.0;group.len()];let(mut i,mut used)=(0,0.0);for _ in 0..slots{let mut remain=step;let mut pieces=Vec::new();while remain>1e-12&&i<group.len(){let take=remain.min((group[i].w-used).max(0.0));pieces.push((i,take));remain-=take;used+=take;if used>=group[i].w-1e-12{i+=1;used=0.0;}}if let Some(&(j,_))=pieces.iter().max_by(|a,b|a.1.total_cmp(&b.1)){weights[j]+=step;}}for(mut c,w)in group.into_iter().zip(weights){if w>0.0{c.w=w;result.push(c);}}
         }
         result
     }
