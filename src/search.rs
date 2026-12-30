@@ -255,7 +255,7 @@ fn settle_with_moves(
     let mover = -b.side;
     let mi = if mover == 1 { 0 } else { 1 };
     let oi = 1 - mi;
-    let base = e.total * mover as f32;
+    let base = (e.total + experimental_topology(b, &w)) * mover as f32;
     let mut loss = 0.0f32;
     // Только осуществимые захваты: при шахе возможны и взятие шахующей фигуры,
     // и перекрытие луча с захватом другой фигуры. Псевдоударов недостаточно.
@@ -1986,3 +1986,9 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn adjacent(s:usize)->impl Iterator<Item=usize>{[if s%8>0{Some(s-1)}else{None},if s%8<7{Some(s+1)}else{None},if s>=8{Some(s-8)}else{None},if s<56{Some(s+8)}else{None}].into_iter().flatten()}
+fn max_flow(mut cap:[[f32;66];66])->f32{let mut total=0.0;loop{let mut prev=[66usize;66];prev[64]=64;let mut q=[0usize;66];q[0]=64;let(mut h,mut n)=(0,1);while h<n&&prev[65]==66{let s=q[h];h+=1;for t in 0..66{if prev[t]==66&&cap[s][t]>0.0001{prev[t]=s;q[n]=t;n+=1;}}}if prev[65]==66{break;}let mut v=65;let mut amount=f32::INFINITY;while v!=64{let u=prev[v];amount=amount.min(cap[u][v]);v=u;}v=65;while v!=64{let u=prev[v];cap[u][v]-=amount;cap[v][u]+=amount;v=u;}total+=amount;}total}
+
+fn experimental_topology(b:&Board,w:&wave::WaveField)->f32{let mut score=0.0;for c in 0..2{let mut v=[0.0;64];let k=b.ksq[1-c] as usize;for _ in 0..12{let old=v;for s in 0..64{if s==k{v[s]=0.0;continue;}if b.sq[s].signum()==if c==0{1}else{-1}{v[s]=1.0;continue;}let(mut sum,mut mass)=(0.0,0.0);for t in adjacent(s){let g=0.1+0.5*(w.amp[c][s]+w.amp[c][t]);sum+=g*old[t];mass+=g;}v[s]=sum/mass;}}let current=adjacent(k).map(|t|(0.1+0.5*(w.amp[c][k]+w.amp[c][t]))*v[t]).sum::<f32>();score+=if c==0{20.0*current}else{-20.0*current};}score}
+#[cfg(test)]mod topology_tests{use super::*;#[test]fn mirror(){let b=Board::from_fen("4k3/8/2n5/3p4/4P3/2B5/8/4K3 w - - 0 1").unwrap();let m=b.mirrored();let(w,_)=wave::analyze_with(&b,&Ps::load());let(v,_)=wave::analyze_with(&m,&Ps::load());let a=experimental_topology(&b,&w);let z=experimental_topology(&m,&v);assert!(a.is_finite()&&z.is_finite()&&(a+z).abs()<0.01);}}
