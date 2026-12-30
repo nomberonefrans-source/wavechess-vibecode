@@ -481,13 +481,15 @@ pub fn exchange_capture(b: &Board, mv: Move) -> f32 {
 
 /// The caller already constructed the legal child for this capture or promotion.
 pub(crate) fn exchange_after_capture(b: &Board, mv: Move, next: Board) -> f32 {
+    // Chess960 UCI encodes castling as king-to-own-rook, not a capture.
+    if matches!(mv.flag, FLAG_CASTLE_K | FLAG_CASTLE_Q) { return 0.0; }
     let victim = if mv.flag == FLAG_EP {
         (mv.to as i16 - 8 * b.side as i16) as usize
     } else {
         mv.to as usize
     };
     let p = b.sq[victim].abs();
-    if (p == 0 && mv.promo == 0) || p == KING {
+    if (p == 0 && mv.promo == 0) || p == KING || b.sq[victim].signum() == b.side {
         return 0.0;
     }
     let placed = next.sq[mv.to as usize].abs();
