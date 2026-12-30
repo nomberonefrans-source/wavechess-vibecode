@@ -1195,6 +1195,10 @@ impl Searcher {
             } else {
                 group.weighted / group.mass - 0.5 * (group.risk / group.mass).sqrt()
             };
+            if chains[group.rep].s0.abs() < MATE_BOUND {
+                let samples:Vec<(f64,f64)>=chains.iter().zip(&scores).filter(|(c,_)|c.grp==chains[group.rep].grp&&c.w>0.0).map(|(c,&v)|(v as f64,c.w)).collect();
+                if !samples.is_empty(){score=experimental_stat(&samples,score);}
+            }
             let root = &chains[group.rep];
             if let Some(&front) = self.front.get(root.grp) {
                 if score.abs() < MATE_BOUND as f64 && root.s0.abs() < MATE_BOUND {
@@ -1986,3 +1990,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_stat(x:&[(f64,f64)],prior:f64)->f64{let mass=x.iter().map(|x|x.1).sum::<f64>();if mass<=0.0{return prior;}let mut residual:Vec<(f64,f64)>=x.iter().map(|&(v,w)|((v-prior).abs(),w)).collect();residual.sort_by(|a,b|a.0.total_cmp(&b.0));let mut acc=0.0;let mut radius=0.0;for (v,w) in residual{acc+=w;radius=v;if acc>=0.9*mass{break;}}prior-0.5*radius}
+#[cfg(test)]mod stat_tests{use super::*;#[test]fn finite(){assert!(experimental_stat(&[(-200.0,0.2),(100.0,0.8)],0.0).is_finite());}#[test]fn empty(){assert_eq!(experimental_stat(&[],42.0),42.0);}}
