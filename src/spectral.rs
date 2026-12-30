@@ -45,7 +45,7 @@ pub fn diffuse(mut field: [f32; 64]) -> [f32; 64] {
 /// Signed control near material sources, bounded to [-1, 1].
 /// All masses use the same square-root density law; no piece-square table.
 pub fn support(control: [f32; 64], charge: &[f32; 64]) -> f32 {
-    let smooth = diffuse(control);
+    let smooth = cellular(control);
     let mut sum = 0.0;
     let mut mass = 0.0;
     for s in 0..64 {
@@ -103,3 +103,5 @@ mod tests {
         assert_eq!(support(input, &[0.0; 64]), 0.0);
     }
 }
+
+fn cellular(mut x:[f32;64])->[f32;64]{for _ in 0..3{let old=x;for i in 0..64{let(mut pos,mut neg)=(0,0);for j in 0..64{if i!=j&&(i%8).abs_diff(j%8)<=1&&(i/8).abs_diff(j/8)<=1{if old[j]>0.2{pos+=1;}else if old[j]< -0.2{neg+=1;}}}let state=if pos>=3&&pos>neg{1.0}else if neg>=3&&neg>pos{-1.0}else{0.0};x[i]=0.75*old[i]+0.25*state;}}x}
