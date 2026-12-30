@@ -1460,6 +1460,14 @@ impl Searcher {
             if self.stop_now() {
                 break;
             }
+            let mut stats=vec![(0.0f64,0.0f64,0.0f64,0.0f64);legal.n];
+            for c in chains.iter().filter(|c|c.active){let v=self.chain_score(c,hint) as f64;let a=&mut stats[c.grp];a.0+=c.w;a.1+=c.w*v;a.2+=c.w*v*v;a.3+=1.0;}
+            let leader=stats.iter().filter(|a|a.0>0.0).map(|a|a.1/a.0).fold(f64::NEG_INFINITY,f64::max);
+            let mut order:Vec<usize>=(0..legal.n).collect();
+            let index=|g:usize|{let (mass,sum,sq,n)=stats[g];if mass<=0.0{return f64::NEG_INFINITY;}let mu=sum/mass;let sigma=((sq/mass-mu*mu).max(0.0)+10000.0/(depth as f64).max(1.0)).sqrt();experimental_index(mu,sigma,leader,n,g,depth)};
+            order.sort_by(|&a,&b|index(b).total_cmp(&index(a)).then(a.cmp(&b)));
+            for (rank,g) in order.into_iter().enumerate(){priority[g]=rank;}
+            chains.sort_by_key(|c|priority[c.grp]);
             let ps = Ps::load();
             let rk = (ps.reply_k as usize).clamp(1, 8);
             let tau = ps.reply_tau.clamp(1.0, 1000.0);
@@ -1986,3 +1994,6 @@ mod tests {
         assert_eq!(r.score, MATE - 1);
     }
 }
+
+fn experimental_index(mu:f64,sigma:f64,leader:f64,n:f64,g:usize,depth:i32)->f64{let gap=(leader-mu).max(0.0);let cost=(1.0+n)*(1.0+depth as f64*0.1);(sigma-gap).max(0.0)/cost}
+#[cfg(test)]mod index_tests{use super::*;#[test]fn finite(){assert!(experimental_index(20.0,50.0,40.0,3.0,1,5).is_finite());}}
