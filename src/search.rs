@@ -1422,9 +1422,7 @@ impl Searcher {
             });
             self.front = front;
         }
-        if root_complete && !root.in_check() {
-            self.focus(&mut chains, hint);
-        }
+        // Keep every nonterminal root eligible for synchronous propagation.
         // Begin each budget-limited pass with the most energetic root front.
         let peak = chains.iter().map(|c| c.s0).max().unwrap();
         chains.sort_by_key(|c| std::cmp::Reverse(c.s0));
@@ -1485,9 +1483,7 @@ impl Searcher {
                 chains = ext.into_iter().map(|next| next.unwrap()).collect();
             }
             depth += 1;
-            if depth == 3 {
-                self.focus(&mut chains, hint);
-            }
+            // No irreversible root elimination during the consistency experiment.
             best_lines = self.make_lines(&chains, nvar, depth, hint);
             if self.report == Report::Uci {
                 self.emit_uci(depth, &best_lines);
