@@ -1,0 +1,84 @@
+name: Core exact rank replay
+on:
+  push:
+    branches: [diagnostics/core-rank-history]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52734558994
+          name: regression-report-${{ matrix.pair }}
+          path: report
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52729676226
+          name: deep-pair-${{ matrix.pair }}
+          path: raw
+      - run: |
+          cargo build --release --features core
+          pip install python-chess
+          # Filter trace at source via FIFO to avoid retaining large field dumps.
+          mkfifo rank.pipe
+          grep -E '^(search|rank|focus_drop)[[:space:]]' rank.pipe > ranks.tsv &
+          FILTER=$!
+          python -u - <<'PY'
+          import chess,chess.engine,chess.pgn,json,os,gzip
+          report=json.load(open('report/report.json'))
+          raw=[json.loads(l) for l in gzip.open('raw/moves.jsonl.gz','rt')]
+          e=chess.engine.SimpleEngine.popen_uci('./target/release/wavechess',env=dict(os.environ,WAVE_TRACE='rank.pipe'))
+          e.configure({k:v for k,v in {'Threads':1,'Hash':32,'Book':False,'OwnBook':False,'Opening Variety':0,'Move Overhead':0}.items() if k in e.options})
+          results=[]
+          # Preserve game history; separate engine per side in the original
+          # is approximated here by replaying each side in its own pass.
+          with open('raw/games.pgn') as f:
+              games=[]
+              while (g:=chess.pgn.read_game(f)) is not None: games.append(g)
+          idx=0
+          for g in games:
+              b=g.board(); token=object()
+              for mv in g.mainline_moves():
+                  r=raw[idx]; assert r['fen']==b.fen()
+                  result=e.play(b,chess.engine.Limit(nodes=1048576),game=token,info=chess.engine.INFO_ALL)
+                  results.append(dict(fen=b.fen(),original=mv.uci(),replay=result.move.uci(),nodes=result.info.get('nodes'),oracle=report['moves'][idx]['oracle'],side=r['side']))
+                  b.push(mv); idx+=1
+          e.quit()
+          assert idx==len(raw)
+          json.dump(results,open('replay.json','w'))
+          print('MATCHED',sum(r['original']==r['replay'] for r in results),'OF',len(results))
+          PY
+          wait "$FILTER"
+          python - <<'PY'
+          import json
+          rows=json.load(open('replay.json')); i=-1
+          for line in open('ranks.tsv'):
+              p=line.rstrip('\n').split('\t')
+              if p[0]=='search':
+                  i+=1
+                  assert rows[i]['fen']==p[2]
+                  rows[i]['history']=[]; rows[i]['drops']=[]
+              elif p[0]=='rank' and i>=0 and p[4] in (rows[i]['oracle'],rows[i]['original'],rows[i]['replay']):
+                  rows[i]['history'].append(dict(phase=int(p[1]),nodes=int(p[2]),rank=int(p[3]),move=p[4],score=int(p[5]),local=int(p[6]),reflection=int(p[7]),active=int(p[8]),particles=int(p[9]),mass=float(p[10]),confidence=float(p[11]),length=int(p[12]),representative_score=int(p[13])))
+              elif p[0]=='focus_drop' and i>=0:
+                  rows[i]['drops'].append(p[1:])
+          json.dump(rows,open('rank-report.json','w'))
+          PY
+          gzip -1 ranks.tsv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rank-replay-${{ matrix.pair }}
+          path: |
+            rank-report.json
+            replay.json
+            ranks.tsv.gz
