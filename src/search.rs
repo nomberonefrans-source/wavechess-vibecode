@@ -611,7 +611,7 @@ impl Searcher {
         if self.stop.load(Ordering::Relaxed) {
             return true;
         }
-        if self.node_limit > 0 && self.counter.values().0 >= self.node_limit {
+        if self.node_limit > 0 && self.counter.nodes() >= self.node_limit {
             return true;
         }
         if self.time_limit_ms > 0 {
