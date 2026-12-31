@@ -453,7 +453,7 @@ impl Moments {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Phases {
     experimental_history: Vec<(i32,f32)>,
     complete: Moments,
